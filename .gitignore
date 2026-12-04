@@ -1,0 +1,4 @@
+build/
+dist/
+launcher/*.exe
+launcher/*.o
