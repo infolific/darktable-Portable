@@ -1,0 +1,106 @@
+<#
+.SYNOPSIS
+  Builds the darktable Portable zip from the official darktable installer.
+
+.DESCRIPTION
+  Runs on Windows. Meant for a throwaway machine such as a GitHub Actions
+  runner: the official installer is run silently into a work folder, which also
+  leaves its normal registry entries on the build machine. (innoextract cannot
+  unpack the Inno Setup 6.7 installers darktable now ships.)
+
+  The launcher (launcher\DarktablePortable.exe) must already be built; see
+  launcher\Makefile.
+
+.PARAMETER Version
+  darktable version, for example 5.6.0. Defaults to the latest GitHub release.
+
+.EXAMPLE
+  pwsh scripts\package.ps1 -Version 5.6.0
+#>
+param(
+  [string]$Version = ""
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$Work = Join-Path $RepoRoot "build"
+$Dist = Join-Path $RepoRoot "dist"
+$Launcher = Join-Path $RepoRoot "launcher\DarktablePortable.exe"
+
+if (-not (Test-Path $Launcher)) { throw "Launcher not built: $Launcher (run make in launcher\)" }
+
+$headers = @{ "User-Agent" = "darktable-portable-build" }
+if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+
+if (-not $Version) {
+  $rel = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/darktable-org/darktable/releases/latest"
+  $Version = $rel.tag_name -replace '^release-', ''
+}
+if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw "Unexpected darktable version '$Version'" }
+Write-Host "darktable version: $Version"
+
+$tag = "release-$Version"
+$installerName = "darktable-$Version-win64.exe"
+$rel = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/darktable-org/darktable/releases/tags/$tag"
+$asset = $rel.assets | Where-Object { $_.name -eq $installerName } | Select-Object -First 1
+if (-not $asset) { throw "Release $tag has no asset named $installerName" }
+
+if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
+New-Item -ItemType Directory -Force -Path $Work, $Dist | Out-Null
+
+$installer = Join-Path $Work $installerName
+Write-Host "downloading $($asset.browser_download_url)"
+Invoke-WebRequest -Headers @{ "User-Agent" = "darktable-portable-build" } -Uri $asset.browser_download_url -OutFile $installer
+
+$sha = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLower()
+Write-Host "installer SHA-256: $sha"
+# GitHub records a SHA-256 for each release asset; check it when present.
+if ($asset.PSObject.Properties.Name -contains "digest" -and $asset.digest) {
+  $expected = ($asset.digest -replace '^sha256:', '').ToLower()
+  if ($expected -ne $sha) { throw "Installer checksum mismatch: expected $expected, got $sha" }
+  Write-Host "checksum matches GitHub's record"
+}
+
+$sig = Get-AuthenticodeSignature $installer
+Write-Host "installer signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+
+$appDir = Join-Path $Work "DarktablePortable\App\darktable"
+Write-Host "installing into $appDir"
+$installArgs = @(
+  "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+  "/CURRENTUSER", "/NOICONS", "/TASKS=""""",
+  "/DIR=""$appDir""",
+  "/LOG=""$(Join-Path $Work 'install.log')"""
+)
+$p = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Installer failed with exit code $($p.ExitCode)" }
+if (-not (Test-Path (Join-Path $appDir "bin\darktable.exe"))) { throw "bin\darktable.exe missing after install" }
+
+# The installer's uninstaller is no use in a portable copy.
+Get-ChildItem $appDir -Filter "unins*" | Remove-Item -Force
+
+$pkg = Join-Path $Work "DarktablePortable"
+New-Item -ItemType Directory -Force -Path (Join-Path $pkg "Data") | Out-Null
+Copy-Item $Launcher $pkg
+Copy-Item (Join-Path $RepoRoot "launcher\DarktablePortable.ini") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\README.txt") $pkg
+@(
+  "darktable $Version",
+  "Installer: $($asset.browser_download_url)",
+  "SHA-256: $sha"
+) | Set-Content -Encoding utf8 (Join-Path $pkg "App\darktable-version.txt")
+
+$zip = Join-Path $Dist "DarktablePortable-$Version.zip"
+if (Test-Path $zip) { Remove-Item $zip }
+Compress-Archive -Path $pkg -DestinationPath $zip -CompressionLevel Optimal
+$zipSha = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+"$zipSha  DarktablePortable-$Version.zip" | Set-Content -Encoding ascii "$zip.sha256"
+Write-Host "done: $zip ($zipSha)"
+
+if ($env:GITHUB_OUTPUT) {
+  "version=$Version" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+  "zip=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+  "package=$pkg" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+}
