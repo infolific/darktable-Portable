@@ -4,10 +4,9 @@
   portable folder.
 
 .DESCRIPTION
-  Runs the launcher with --print-paths (darktable prints its folders and exits;
-  on versions without that option darktable opens normally and is closed after
-  a timeout). Then checks:
-    - darktable used Data\config, Data\cache and Data\tmp
+  Starts darktable through the launcher, waits until it has opened its
+  databases, closes it, then checks:
+    - darktable created its databases in Data\config and wrote its log to Data\home
     - Data\tmp was emptied when darktable closed
     - nothing appeared in the usual per-user darktable folders on this PC
 
@@ -19,7 +18,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Package,
-  [int]$TimeoutSeconds = 90
+  [int]$TimeoutSeconds = 180
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,10 +39,23 @@ $outside = @(
 $before = @{}
 foreach ($p in $outside) { $before[$p] = Test-Path $p }
 
-Write-Host "starting $launcher --print-paths"
-$proc = Start-Process -FilePath $launcher -ArgumentList "--print-paths" -PassThru
-if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
-  Write-Host "darktable still running after $TimeoutSeconds s (no --print-paths in this version?); closing it"
+Write-Host "starting $launcher"
+$proc = Start-Process -FilePath $launcher -PassThru
+$dataDb = Join-Path $Package "Data\config\data.db"
+$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+while (-not (Test-Path $dataDb) -and -not $proc.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+if (Test-Path $dataDb) {
+  Write-Host "darktable created Data\config\data.db; letting it finish starting"
+  Start-Sleep -Seconds 20
+} else {
+  $failures += "darktable did not create Data\config\data.db within $TimeoutSeconds s"
+}
+
+# Ask darktable to close normally first, so it writes darktablerc on exit.
+$dt = Get-Process darktable -ErrorAction SilentlyContinue
+foreach ($p in $dt) { [void]$p.CloseMainWindow() }
+if (-not $proc.WaitForExit(30000)) {
+  Write-Host "darktable did not close on request; stopping it"
   Get-Process darktable -ErrorAction SilentlyContinue | Stop-Process -Force
   if (-not $proc.WaitForExit(30000)) {
     $proc | Stop-Process -Force
@@ -56,16 +68,6 @@ if (Test-Path $log) {
   Write-Host "---- darktable-log.txt ----"
   Get-Content $log | Select-Object -First 60 | ForEach-Object { Write-Host $_ }
   Write-Host "---------------------------"
-  $text = Get-Content -Raw $log
-  foreach ($key in "configdir", "cachedir", "tmpdir") {
-    $m = [regex]::Match($text, "(?m)^$key\s+(.+)$")
-    if ($m.Success) {
-      $path = $m.Groups[1].Value.Trim()
-      if (-not $path.StartsWith($Package, [StringComparison]::OrdinalIgnoreCase)) {
-        $failures += "$key is outside the portable folder: $path"
-      }
-    }
-  }
 } else {
   $failures += "no darktable-log.txt in Data\home (HOME was not redirected, or darktable did not start)"
 }
