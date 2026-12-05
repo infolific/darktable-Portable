@@ -1,11 +1,11 @@
 /*
- * DarktablePortable.exe - starts darktable so that everything it keeps
+ * darktablePortable.exe - starts darktable so that everything it keeps
  * between sessions lives in the portable folder.
  *
  * Layout (relative to this executable):
  *
- *   DarktablePortable.exe
- *   DarktablePortable.ini        optional settings, see DarktablePortable.ini
+ *   darktablePortable.exe
+ *   darktablePortable.ini        optional settings, see darktablePortable.ini
  *   App\darktable\bin\darktable.exe
  *   Data\config                  darktable --configdir (darktablerc, data.db, styles, lua, ...)
  *   Data\cache                   darktable --cachedir  (thumbnails, OpenCL kernels)
@@ -19,7 +19,7 @@
  * photo manager), the launcher looks for a RAW file with the same name, first
  * in the same folder and then in the parent folder, and opens that instead.
  * If there is none, darktable is not started. The RAW extensions come from
- * RawExtensions in DarktablePortable.ini.
+ * RawExtensions in darktablePortable.ini.
  *
  * Windows 10 or later.
  */
@@ -37,7 +37,7 @@
 #include <wchar.h>
 
 #define APP_NAME L"darktable Portable"
-#define INI_SECTION L"DarktablePortable"
+#define INI_SECTION L"darktablePortable"
 #define BIG 32768
 
 static wchar_t g_root[MAX_PATH];
@@ -157,7 +157,7 @@ static HANDLE instance_mutex(BOOL *already_running)
   CharLowerW(lower);
   DWORD hash = 2166136261u; /* FNV-1a */
   for(const wchar_t *c = lower; *c; c++) hash = (hash ^ (DWORD)*c) * 16777619u;
-  _snwprintf(name, 127, L"Local\\DarktablePortable-%08lx", (unsigned long)hash);
+  _snwprintf(name, 127, L"Local\\darktablePortable-%08lx", (unsigned long)hash);
   name[127] = 0;
   HANDLE m = CreateMutexW(NULL, TRUE, name);
   *already_running = (GetLastError() == ERROR_ALREADY_EXISTS);
@@ -454,7 +454,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   wchar_t ini[MAX_PATH], exe[MAX_PATH];
   wchar_t configdir[MAX_PATH], cachedir[MAX_PATH], tmpdir[MAX_PATH], homedir[MAX_PATH];
   wchar_t xdg_config[MAX_PATH], xdg_cache[MAX_PATH], xdg_data[MAX_PATH];
-  root_path(ini, L"DarktablePortable.ini");
+  root_path(ini, L"darktablePortable.ini");
+  /* settings from builds before the name was lowercased, on a case-sensitive drive */
+  if(!is_file(ini))
+  {
+    wchar_t old_ini[MAX_PATH];
+    root_path(old_ini, L"DarktablePortable.ini");
+    if(is_file(old_ini)) wcscpy(ini, old_ini);
+  }
   root_path(exe, L"App\\darktable\\bin\\darktable.exe");
   root_path(configdir, L"Data\\config");
   root_path(cachedir, L"Data\\cache");

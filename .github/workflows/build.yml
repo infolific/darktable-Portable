@@ -25,17 +25,17 @@ jobs:
         run: launcher\build-msvc.cmd
       - name: Test launcher command line and RAW lookup
         shell: pwsh
-        run: ./scripts/launcher-tests.ps1 -Launcher launcher/DarktablePortable.exe
+        run: ./scripts/launcher-tests.ps1 -Launcher launcher/darktablePortable.exe
       - name: Test settings import script
         shell: pwsh
         run: ./scripts/import-settings-tests.ps1
       - name: Scan launcher with Microsoft Defender
         shell: pwsh
-        run: ./scripts/defender-scan.ps1 -Path launcher/DarktablePortable.exe
+        run: ./scripts/defender-scan.ps1 -Path launcher/darktablePortable.exe
       - uses: actions/upload-artifact@v7
         with:
           name: launcher
-          path: launcher/DarktablePortable.exe
+          path: launcher/darktablePortable.exe
           # only hands the launcher to the package job; not meant for download
           retention-days: 1
 
@@ -59,7 +59,7 @@ jobs:
         run: |
           $t = Join-Path $env:RUNNER_TEMP "smoke"
           Expand-Archive -Path "${{ steps.pkg.outputs.zip }}" -DestinationPath $t
-          ./scripts/smoke-test.ps1 -Package (Join-Path $t "DarktablePortable")
+          ./scripts/smoke-test.ps1 -Package (Join-Path $t "darktablePortable")
       # one plain zip to download, not a zip inside GitHub's artifact zip
       - uses: actions/upload-artifact@v7
         with:
@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: DarktablePortable-*
+          pattern: darktablePortable-*
           merge-multiple: true
           path: dist
       - name: Create release

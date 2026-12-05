@@ -14,7 +14,7 @@
   darktable install don't confuse the result.
 
 .PARAMETER Package
-  The DarktablePortable folder to test.
+  The darktablePortable folder to test.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Package,
@@ -23,7 +23,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Package = (Resolve-Path $Package).Path
-$launcher = Join-Path $Package "DarktablePortable.exe"
+$launcher = Join-Path $Package "darktablePortable.exe"
 $failures = @()
 
 # Folders a normally installed darktable (and the libraries it uses) write to.
@@ -56,7 +56,7 @@ if (Test-Path $dataDb) {
   $bmp = New-Object System.Drawing.Bitmap 64, 48
   $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
   # no RAW for a generated PNG, so let the PNG itself through for this test
-  "[DarktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode (Join-Path $Package "DarktablePortable.ini")
+  "[darktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode (Join-Path $Package "darktablePortable.ini")
   $second = Start-Process -FilePath $launcher -ArgumentList ('"' + $png + '"') -PassThru
   if (-not $second.WaitForExit(30000)) { $failures += "second launch did not return" }
   elseif ($second.ExitCode -ne 0) { $failures += "second launch exited with $($second.ExitCode)" }

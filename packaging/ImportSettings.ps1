@@ -126,7 +126,7 @@ Write-Host "  from: $Source"
 Write-Host "  to:   $Dest"
 Write-Host ""
 
-if (-not (Test-Path (Join-Path $PortableRoot "DarktablePortable.exe"))) {
+if (-not (Test-Path (Join-Path $PortableRoot "darktablePortable.exe"))) {
   Fail "this script must stay in the App folder of darktable Portable."
 }
 if (-not (Test-Path -PathType Container $Source)) {

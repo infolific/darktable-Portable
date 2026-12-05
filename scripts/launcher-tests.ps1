@@ -3,7 +3,7 @@
   Tests the launcher's command line, including the RAW lookup, without
   starting darktable (uses the launcher's DARKTABLE_PORTABLE_DRYRUN hook).
 .PARAMETER Launcher
-  Path to DarktablePortable.exe.
+  Path to darktablePortable.exe.
 #>
 param([Parameter(Mandatory = $true)][string]$Launcher)
 
@@ -16,10 +16,10 @@ $root = Join-Path (Split-Path -Parent $PSScriptRoot) ("build\launcher-test-" + [
 $pkg = Join-Path $root "Portable"
 $photos = Join-Path $root "My Photos"
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App\darktable\bin"), (Join-Path $photos "Exports") | Out-Null
-Copy-Item $Launcher (Join-Path $pkg "DarktablePortable.exe")
+Copy-Item $Launcher (Join-Path $pkg "darktablePortable.exe")
 Set-Content (Join-Path $pkg "App\darktable\bin\darktable.exe") "stand-in"
-$exe = Join-Path $pkg "DarktablePortable.exe"
-$ini = Join-Path $pkg "DarktablePortable.ini"
+$exe = Join-Path $pkg "darktablePortable.exe"
+$ini = Join-Path $pkg "darktablePortable.ini"
 
 function New-File($rel) { $p = Join-Path $photos $rel; Set-Content $p "x"; return $p }
 $a_jpg   = New-File "IMG_A.jpg";  $a_raw = New-File "IMG_A.CR3"
@@ -108,13 +108,13 @@ if ($lines[0] -eq "HANDOFF" -and $lines[1] -ieq $c_raw -and $lines[2] -ieq $a_ra
   Write-Host "ok   already running: RAWs are handed to the running darktable"
 } else { Write-Host "FAIL hand-off: $cmd"; $failures++ }
 
-"[DarktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode $ini
+"[darktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode $ini
 Check "OpenRaw=no keeps the JPG"               (Opened @($a_jpg)) $a_jpg
 
-"[DarktablePortable]`r`nRawExtensions=.DNG .CR2`r`n" | Set-Content -Encoding unicode $ini
+"[darktablePortable]`r`nRawExtensions=.DNG .CR2`r`n" | Set-Content -Encoding unicode $ini
 Check "RawExtensions from the .ini are used"   (Opened @($g_jpg)) $g_raw1
 
-"[DarktablePortable]`r`nLibrary=portable`r`n" | Set-Content -Encoding unicode $ini
+"[darktablePortable]`r`nLibrary=portable`r`n" | Set-Content -Encoding unicode $ini
 $cmd = Opened @()
 if ($cmd -notmatch ':memory:') { Write-Host "ok   Library=portable drops --library :memory:" }
 else { Write-Host "FAIL Library=portable: $cmd"; $failures++ }

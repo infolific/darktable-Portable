@@ -8,7 +8,7 @@
   leaves its normal registry entries on the build machine. (innoextract cannot
   unpack the Inno Setup 6.7 installers darktable now ships.)
 
-  The launcher (launcher\DarktablePortable.exe) must already be built; see
+  The launcher (launcher\darktablePortable.exe) must already be built; see
   launcher\Makefile.
 
 .PARAMETER Version
@@ -27,7 +27,7 @@ $ProgressPreference = "SilentlyContinue"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Work = Join-Path $RepoRoot "build"
 $Dist = Join-Path $RepoRoot "dist"
-$Launcher = Join-Path $RepoRoot "launcher\DarktablePortable.exe"
+$Launcher = Join-Path $RepoRoot "launcher\darktablePortable.exe"
 
 if (-not (Test-Path $Launcher)) { throw "Launcher not built: $Launcher (run make in launcher\)" }
 
@@ -66,7 +66,7 @@ if ($asset.PSObject.Properties.Name -contains "digest" -and $asset.digest) {
 $sig = Get-AuthenticodeSignature $installer
 Write-Host "installer signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
 
-$appDir = Join-Path $Work "DarktablePortable\App\darktable"
+$appDir = Join-Path $Work "darktablePortable\App\darktable"
 Write-Host "installing into $appDir"
 $installArgs = @(
   "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
@@ -86,10 +86,10 @@ Copy-Item (Join-Path $RepoRoot "packaging\darktable_portable.lua") $luaDir
 # The installer's uninstaller is no use in a portable copy.
 Get-ChildItem $appDir -Filter "unins*" | Remove-Item -Force
 
-$pkg = Join-Path $Work "DarktablePortable"
+$pkg = Join-Path $Work "darktablePortable"
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "Data") | Out-Null
 Copy-Item $Launcher $pkg
-Copy-Item (Join-Path $RepoRoot "launcher\DarktablePortable.ini") $pkg
+Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.ini") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\README.txt") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.ps1") (Join-Path $pkg "App")
@@ -99,11 +99,11 @@ Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.ps1") (Join-Path $pkg "
   "SHA-256: $sha"
 ) | Set-Content -Encoding utf8 (Join-Path $pkg "App\darktable-version.txt")
 
-$zip = Join-Path $Dist "DarktablePortable-$Version.zip"
+$zip = Join-Path $Dist "darktablePortable-$Version.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive -Path $pkg -DestinationPath $zip -CompressionLevel Optimal
 $zipSha = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-"$zipSha  DarktablePortable-$Version.zip" | Set-Content -Encoding ascii "$zip.sha256"
+"$zipSha  darktablePortable-$Version.zip" | Set-Content -Encoding ascii "$zip.sha256"
 Write-Host "done: $zip ($zipSha)"
 
 if ($env:GITHUB_OUTPUT) {

@@ -5,13 +5,13 @@ WINDRES = $(MINGW)windres
 CFLAGS  ?= -O2 -Wall -Wextra -municode -mwindows -static
 LDLIBS  = -lshlwapi -lshell32
 
-DarktablePortable.exe: DarktablePortable.c DarktablePortable_res.o
-	$(CC) $(CFLAGS) -o $@ DarktablePortable.c DarktablePortable_res.o $(LDLIBS)
+darktablePortable.exe: darktablePortable.c darktablePortable_res.o
+	$(CC) $(CFLAGS) -o $@ darktablePortable.c darktablePortable_res.o $(LDLIBS)
 
-DarktablePortable_res.o: DarktablePortable.rc DarktablePortable.manifest darktable.ico
-	$(WINDRES) DarktablePortable.rc -O coff -o $@
+darktablePortable_res.o: darktablePortable.rc darktablePortable.manifest darktable.ico
+	$(WINDRES) darktablePortable.rc -O coff -o $@
 
 clean:
-	rm -f DarktablePortable.exe DarktablePortable_res.o
+	rm -f darktablePortable.exe darktablePortable_res.o
 
 .PHONY: clean

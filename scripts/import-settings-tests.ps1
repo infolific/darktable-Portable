@@ -16,8 +16,8 @@ function Put($path, $text = "x") {
 }
 
 # fake darktable Portable folder, with settings already in it
-$pkg = Join-Path $root "My Apps\DarktablePortable"
-Put (Join-Path $pkg "DarktablePortable.exe") "stand-in"
+$pkg = Join-Path $root "My Apps\darktablePortable"
+Put (Join-Path $pkg "darktablePortable.exe") "stand-in"
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App") | Out-Null
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.ps1") (Join-Path $pkg "App")
 Put (Join-Path $pkg "Data\config\darktablerc") "old-portable-settings=1"

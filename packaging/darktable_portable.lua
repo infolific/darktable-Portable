@@ -1,8 +1,8 @@
 --[[
-  darktable Portable: open photos sent by later launches of DarktablePortable.exe
+  darktable Portable: open photos sent by later launches of darktablePortable.exe
 
   darktable on Windows can't take new files once it is running, so when
-  DarktablePortable.exe is started again with a photo, it appends the photo's
+  darktablePortable.exe is started again with a photo, it appends the photo's
   path to an "inbox" file (DARKTABLE_PORTABLE_INBOX, in Data\tmp) and this
   script, started by the launcher with --luacmd, opens it in the darkroom.
 

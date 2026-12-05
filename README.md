@@ -2,7 +2,7 @@
 
 A portable build of [darktable](https://www.darktable.org/) for Windows 10 and later (64-bit). Everything darktable keeps between sessions stays in the app's own folder, so it can run from a USB drive or any folder without installing.
 
-This repository holds no darktable code. It packages the official darktable Windows release with a small launcher, `DarktablePortable.exe`.
+This repository holds no darktable code. It packages the official darktable Windows release with a small launcher, `darktablePortable.exe`.
 
 ## How it works
 
@@ -17,14 +17,14 @@ It also empties `Data\tmp` before and after each run, clears stale database lock
 
 ### Editor-only mode
 
-darktable Portable is set up as an image editor alongside another photo manager. darktable's photo library is kept in memory and discarded when it closes, so no photo paths are stored and photos can be on any drive. Edits are saved in `.xmp` sidecars next to each photo and read back the next time it's opened. Set `Library=portable` in `DarktablePortable.ini` to keep a persistent library instead.
+darktable Portable is set up as an image editor alongside another photo manager. darktable's photo library is kept in memory and discarded when it closes, so no photo paths are stored and photos can be on any drive. Edits are saved in `.xmp` sidecars next to each photo and read back the next time it's opened. Set `Library=portable` in `darktablePortable.ini` to keep a persistent library instead.
 
 ## Folder layout
 
 ```
-DarktablePortable\
-  DarktablePortable.exe     launcher
-  DarktablePortable.ini     settings
+darktablePortable\
+  darktablePortable.exe     launcher
+  darktablePortable.ini     settings
   README.txt
   App\darktable\            unmodified official darktable install
   Data\                     created on first run: config, cache, home, xdg, tmp
@@ -38,7 +38,7 @@ Locally:
 
 1. Build the launcher with MinGW-w64: `make -C launcher` (Linux: `apt install gcc-mingw-w64-x86-64`).
 2. On Windows, run `pwsh scripts\package.ps1 -Version 5.6.0`. It runs the official installer silently into `build\`, so use a throwaway machine or VM.
-3. Optionally check the result: `pwsh scripts\smoke-test.ps1 -Package build\DarktablePortable`.
+3. Optionally check the result: `pwsh scripts\smoke-test.ps1 -Package build\darktablePortable`.
 
 ## Licence
 

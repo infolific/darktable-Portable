@@ -1,7 +1,7 @@
 darktable Portable
 ==================
 
-Start darktable with DarktablePortable.exe. Do not start
+Start darktable with darktablePortable.exe. Do not start
 App\darktable\bin\darktable.exe directly: it would then use the normal
 settings folders on this PC.
 
@@ -43,16 +43,16 @@ darktable's preferences say, so edits can't be lost that way.
 
 To open a photo from your photo manager, set it to run:
 
-  "<this folder>\DarktablePortable.exe" "<photo path>"
+  "<this folder>\darktablePortable.exe" "<photo path>"
 
 If the photo manager sends a JPG or PNG (an export or preview), the launcher
 opens the RAW file with the same name instead, for example IMG_0001.CR3. It
 looks in the same folder first, then in the parent folder. If there is no RAW
 file, darktable doesn't start and a message says which file it was looking for. The list of RAW extensions and an on/off
-switch are in DarktablePortable.ini.
+switch are in darktablePortable.ini.
 
 To use darktable's own photo library instead, set Library=portable in
-DarktablePortable.ini.
+darktablePortable.ini.
 
 Only one copy of darktable can run from this folder at a time.
 
