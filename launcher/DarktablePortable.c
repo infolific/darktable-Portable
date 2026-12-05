@@ -14,7 +14,11 @@
  *   Data\tmp                     TMP, TEMP and darktable --tmpdir, emptied before and after each run
  *
  * Any arguments given to the launcher (for example an image path from a
- * photo manager) are passed on to darktable unchanged.
+ * photo manager) are passed on to darktable unchanged, with one exception:
+ * when the only argument is a non-RAW image (say a JPG or PNG preview from a
+ * photo manager), the launcher looks for a RAW file with the same name, first
+ * in the same folder and then in the parent folder, and opens that instead.
+ * The RAW extensions come from RawExtensions in DarktablePortable.ini.
  *
  * Windows 10 or later.
  */
@@ -27,6 +31,7 @@
 #define _UNICODE
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <wchar.h>
 
@@ -158,6 +163,117 @@ static HANDLE instance_mutex(BOOL *already_running)
   return m;
 }
 
+#define DEFAULT_RAW_EXTS L".ARW .CR2 .CR3 .NEF .ORF .RAF .DNG .SRW .RW2"
+
+static BOOL is_file(const wchar_t *path)
+{
+  DWORD a = GetFileAttributesW(path);
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* calls fn for each extension in a list like ".ARW .CR2,nef;.dng", always
+ * passing it with a leading dot; stops early when fn returns TRUE */
+static BOOL for_each_ext(const wchar_t *list, BOOL (*fn)(const wchar_t *ext, void *ctx), void *ctx)
+{
+  const wchar_t *p = list;
+  while(*p)
+  {
+    while(*p == L' ' || *p == L',' || *p == L';' || *p == L'\t') p++;
+    if(!*p) break;
+    wchar_t ext[32];
+    size_t n = 0;
+    if(*p != L'.') ext[n++] = L'.';
+    while(*p && *p != L' ' && *p != L',' && *p != L';' && *p != L'\t')
+    {
+      if(n < 31) ext[n++] = *p;
+      p++;
+    }
+    ext[n] = 0;
+    if(n > 1 && fn(ext, ctx)) return TRUE;
+  }
+  return FALSE;
+}
+
+static BOOL ext_matches(const wchar_t *ext, void *ctx)
+{
+  return !_wcsicmp(ext, (const wchar_t *)ctx);
+}
+
+typedef struct
+{
+  const wchar_t *dir;  /* folder to look in */
+  const wchar_t *stem; /* file name without extension */
+  wchar_t *out;        /* MAX_PATH */
+} raw_search_t;
+
+static BOOL try_candidate(const wchar_t *ext, void *ctx)
+{
+  raw_search_t *s = (raw_search_t *)ctx;
+  wchar_t name[MAX_PATH], candidate[MAX_PATH];
+  int n = _snwprintf(name, MAX_PATH - 1, L"%s%s", s->stem, ext);
+  if(n < 0 || n >= MAX_PATH - 1) return FALSE;
+  name[MAX_PATH - 1] = 0;
+  if(!PathCombineW(candidate, s->dir, name)) return FALSE;
+  if(!is_file(candidate)) return FALSE;
+  /* NTFS is case-insensitive, so this finds IMG_1.arw for ".ARW" too */
+  wcscpy(s->out, candidate);
+  return TRUE;
+}
+
+/* If input is an existing non-RAW file, look for a RAW file with the same
+ * name in its folder, then in the parent folder. Returns TRUE and fills
+ * out (MAX_PATH) when one is found. */
+static BOOL find_raw(const wchar_t *input, const wchar_t *raw_exts, wchar_t *out)
+{
+  wchar_t full[MAX_PATH];
+  DWORD n = GetFullPathNameW(input, MAX_PATH, full, NULL);
+  if(n == 0 || n >= MAX_PATH || !is_file(full)) return FALSE;
+
+  const wchar_t *ext = PathFindExtensionW(full);
+  if(*ext && for_each_ext(raw_exts, ext_matches, (void *)ext)) return FALSE; /* already RAW */
+
+  wchar_t stem[MAX_PATH], dir[MAX_PATH];
+  wcscpy(stem, PathFindFileNameW(full));
+  PathRemoveExtensionW(stem);
+  wcscpy(dir, full);
+  PathRemoveFileSpecW(dir);
+
+  /* same folder first */
+  raw_search_t here = { dir, stem, out };
+  if(for_each_ext(raw_exts, try_candidate, &here)) return TRUE;
+
+  /* then the parent folder, unless the photo sits at the root of a drive */
+  if(PathIsRootW(dir)) return FALSE;
+  wchar_t parent[MAX_PATH];
+  wcscpy(parent, dir);
+  if(!PathRemoveFileSpecW(parent)) return FALSE;
+  raw_search_t up = { parent, stem, out };
+  return for_each_ext(raw_exts, try_candidate, &up);
+}
+
+/* With DARKTABLE_PORTABLE_DRYRUN set to a file path, the launcher writes the
+ * darktable command line it would run to that file (UTF-8) and exits. Used by
+ * the tests. */
+static BOOL dry_run(const wchar_t *cmd)
+{
+  wchar_t path[MAX_PATH];
+  DWORD n = GetEnvironmentVariableW(L"DARKTABLE_PORTABLE_DRYRUN", path, MAX_PATH);
+  if(n == 0 || n >= MAX_PATH) return FALSE;
+  HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if(h == INVALID_HANDLE_VALUE) return TRUE;
+  int bytes = WideCharToMultiByte(CP_UTF8, 0, cmd, -1, NULL, 0, NULL, NULL);
+  char *buf = HeapAlloc(GetProcessHeap(), 0, bytes > 0 ? bytes : 1);
+  if(buf && bytes > 0)
+  {
+    WideCharToMultiByte(CP_UTF8, 0, cmd, -1, buf, bytes, NULL, NULL);
+    DWORD written;
+    WriteFile(h, buf, (DWORD)(bytes - 1), &written, NULL);
+  }
+  if(buf) HeapFree(GetProcessHeap(), 0, buf);
+  CloseHandle(h);
+  return TRUE;
+}
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nShow)
 {
   (void)hInst; (void)hPrev; (void)lpCmdLine; (void)nShow;
@@ -218,6 +334,28 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   wchar_t library[64], extra[2048];
   GetPrivateProfileStringW(INI_SECTION, L"Library", L"memory", library, 64, ini);
   GetPrivateProfileStringW(INI_SECTION, L"ExtraArgs", L"", extra, 2048, ini);
+  wchar_t raw_exts[1024], find_raw_setting[16];
+  GetPrivateProfileStringW(INI_SECTION, L"RawExtensions", DEFAULT_RAW_EXTS, raw_exts, 1024, ini);
+  GetPrivateProfileStringW(INI_SECTION, L"OpenRaw", L"yes", find_raw_setting, 16, ini);
+  const BOOL open_raw = _wcsicmp(find_raw_setting, L"no") && _wcsicmp(find_raw_setting, L"0")
+                        && _wcsicmp(find_raw_setting, L"false");
+
+  /* one non-RAW image given (a JPG or PNG from a photo manager)? open its RAW instead */
+  const wchar_t *user_args = passthrough_args();
+  wchar_t raw_arg[MAX_PATH + 2] = { 0 };
+  if(open_raw)
+  {
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t raw[MAX_PATH];
+    if(argv && argc == 2 && find_raw(argv[1], raw_exts, raw))
+    {
+      _snwprintf(raw_arg, MAX_PATH + 1, L"\"%s\"", raw);
+      raw_arg[MAX_PATH + 1] = 0;
+      user_args = raw_arg;
+    }
+    if(argv) LocalFree(argv);
+  }
   const BOOL keep_library = !_wcsicmp(library, L"portable");
 
   /* nothing else is running from this folder: start clean */
@@ -243,11 +381,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
                                        sidecar writing can't be allowed to be switched off */
                                     : L" --library :memory: --conf \"write_sidecar_files=on import\"",
                        extra[0] ? L" " : L"", extra,
-                       passthrough_args());
+                       user_args);
   if(len < 0)
   {
     fail(L"The command line is too long.%s", NULL);
     return 1;
+  }
+
+  if(dry_run(cmd))
+  {
+    HeapFree(GetProcessHeap(), 0, cmd);
+    if(mutex) CloseHandle(mutex);
+    return 0;
   }
 
   wchar_t workdir[MAX_PATH];

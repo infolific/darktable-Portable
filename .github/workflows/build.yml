@@ -26,6 +26,9 @@ jobs:
       - name: Build launcher (MSVC)
         shell: cmd
         run: launcher\build-msvc.cmd
+      - name: Test launcher command line and RAW lookup
+        shell: pwsh
+        run: ./scripts/launcher-tests.ps1 -Launcher launcher/DarktablePortable.exe
       - name: Scan launcher with Microsoft Defender
         shell: pwsh
         run: ./scripts/defender-scan.ps1 -Path launcher/DarktablePortable.exe

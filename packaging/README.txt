@@ -35,6 +35,12 @@ To open a photo from your photo manager, set it to run:
 
   "<this folder>\DarktablePortable.exe" "<photo path>"
 
+If the photo manager sends a JPG or PNG (an export or preview), the launcher
+opens the RAW file with the same name instead, for example IMG_0001.CR3. It
+looks in the same folder first, then in the parent folder. If there is no RAW
+file, the JPG or PNG itself opens. The list of RAW extensions and an on/off
+switch are in DarktablePortable.ini.
+
 To use darktable's own photo library instead, set Library=portable in
 DarktablePortable.ini.
 
