@@ -25,7 +25,7 @@
 
 .PARAMETER SearchIn
   Top-level folders to search for darktable settings folders, for example
-  D:\PortableApps. Without it (and without -Source) the script asks for up to
+  D:\PortableApps; separate two folders with a semicolon. Without it (and without -Source) the script asks for up to
   two. %LOCALAPPDATA%\darktable is always checked. You then pick one of the
   folders found.
 
@@ -33,6 +33,7 @@
   Don't ask anything: import without confirmation, and when searching, use the
   one settings folder found (fails if there are none or several).
 #>
+[CmdletBinding(PositionalBinding = $false)]
 param(
   [string]$Source = "",
   [string[]]$SearchIn = @(),
@@ -51,9 +52,11 @@ $PortableRoot = Split-Path -Parent $PSScriptRoot
 $Dest = Join-Path $PortableRoot "Data\config"
 $DestFull = [IO.Path]::GetFullPath($Dest).TrimEnd('\')
 
-function Is-ConfigDir($dir) {
-  (Test-Path (Join-Path $dir "darktablerc")) -or (Test-Path (Join-Path $dir "data.db"))
-}
+# darktable's settings folder always has darktablerc; data.db alone is too common a name
+function Is-ConfigDir($dir) { Test-Path (Join-Path $dir "darktablerc") }
+
+# "-SearchIn a;b" from ImportSettings.cmd arrives as one string
+$SearchIn = @($SearchIn | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ })
 
 if (-not $Source) {
   if (-not $SearchIn -and -not $Yes) {
@@ -130,7 +133,7 @@ if (-not (Test-Path -PathType Container $Source)) {
   Fail "there is no folder at $Source."
 }
 if (-not (Is-ConfigDir $Source)) {
-  Fail "$Source has no darktablerc or data.db, so it doesn't look like a darktable settings folder."
+  Fail "$Source has no darktablerc, so it isn't a darktable settings folder."
 }
 if ((Resolve-Path $Source).Path.TrimEnd('\') -ieq $DestFull) {
   Fail "the source is the portable settings folder itself."

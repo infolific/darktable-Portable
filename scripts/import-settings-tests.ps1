@@ -41,7 +41,7 @@ New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-
 
 $script = Join-Path $pkg "App\ImportSettings.ps1"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script `
-  -SearchIn (Join-Path $root "PortableApps"), (Join-Path $root "Other") -Yes
+  -SearchIn ((Join-Path $root "PortableApps") + ";" + (Join-Path $root "Other")) -Yes
 Check "search + import exits 0" ($LASTEXITCODE -eq 0)
 
 $dest = Join-Path $pkg "Data\config"
