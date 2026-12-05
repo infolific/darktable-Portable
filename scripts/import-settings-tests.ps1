@@ -72,3 +72,4 @@ Check "non-darktable folder is refused" ($LASTEXITCODE -ne 0)
 Remove-Item -Recurse -Force $root
 if ($failures) { Write-Host "$failures check(s) failed"; exit 1 }
 Write-Host "all import tests passed"
+exit 0   # the last check ran a failing import on purpose; its exit code must not leak
