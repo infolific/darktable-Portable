@@ -93,6 +93,9 @@ Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.ini") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\README.txt") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.ps1") (Join-Path $pkg "App")
+Copy-Item (Join-Path $RepoRoot "packaging\AddToOpenWith.cmd") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\RemoveFromOpenWith.cmd") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\OpenWith.ps1") (Join-Path $pkg "App")
 @(
   "darktable $Version",
   "Installer: $($asset.browser_download_url)",

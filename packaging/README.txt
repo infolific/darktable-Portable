@@ -20,6 +20,23 @@ Everything darktable keeps between sessions is in the Data folder:
 
 To move or back up darktable Portable, copy the whole folder.
 
+Adding darktable Portable to "Open with" (optional)
+--------------------------------------------------
+Double-click AddToOpenWith.cmd. darktable Portable then shows up when you
+right-click a photo (RAW, JPG, PNG or TIFF) and choose "Open with". It doesn't
+become the default app for anything, and it only writes to your own user
+settings (no administrator rights needed). Run it again if you move this
+folder or the drive gets a different letter. RemoveFromOpenWith.cmd takes it
+out again; run that before deleting this folder.
+
+Updating to a new version
+-------------------------
+Close darktable, then copy the new zip's darktablePortable folder over this
+one. Your Data folder and darktablePortable.ini are kept. Builds before
+December 2026 were named DarktablePortable; your old settings still work with
+the new name. If you used AddToOpenWith.cmd with an old build, run
+RemoveFromOpenWith.cmd from it first, then AddToOpenWith.cmd from the new one.
+
 Bringing your settings over from another darktable
 --------------------------------------------------
 Close darktable, then double-click ImportSettings.cmd. It asks for up to two

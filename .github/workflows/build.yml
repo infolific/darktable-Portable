@@ -29,6 +29,9 @@ jobs:
       - name: Test settings import script
         shell: pwsh
         run: ./scripts/import-settings-tests.ps1
+      - name: Test Open with registration
+        shell: pwsh
+        run: ./scripts/openwith-tests.ps1
       - name: Scan launcher with Microsoft Defender
         shell: pwsh
         run: ./scripts/defender-scan.ps1 -Path launcher/darktablePortable.exe
