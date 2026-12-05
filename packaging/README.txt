@@ -1,0 +1,53 @@
+darktable Portable
+==================
+
+Start darktable with DarktablePortable.exe. Do not start
+App\darktable\bin\darktable.exe directly: it would then use the normal
+settings folders on this PC.
+
+Requires Windows 10 or later, 64-bit.
+
+Where things are kept
+---------------------
+Everything darktable keeps between sessions is in the Data folder:
+
+  Data\config   settings (darktablerc), styles, presets and tags (data.db),
+                Lua scripts, themes, watermarks, keyboard shortcuts
+  Data\cache    thumbnails and compiled GPU (OpenCL) kernels; safe to delete
+  Data\home     darktable-log.txt (in Documents\Darktable)
+  Data\xdg      AI models, film data packs and other downloaded data
+  Data\tmp      temporary files, emptied every time darktable starts and closes
+
+To move or back up darktable Portable, copy the whole folder.
+
+Editor-only mode (the default)
+------------------------------
+darktable Portable is set up to be used as an image editor alongside another
+photo manager. darktable's own photo library is kept in memory and thrown away
+when darktable closes, so photos can be on any drive, under any drive letter.
+
+Your edits are saved in a sidecar file next to each photo, for example
+IMG_0001.CR3.xmp, and darktable reads it again the next time you open that
+photo. Keep "write sidecar file for each image" switched on in darktable's
+preferences (storage tab), or your edits will be lost.
+
+To open a photo from your photo manager, set it to run:
+
+  "<this folder>\DarktablePortable.exe" "<photo path>"
+
+To use darktable's own photo library instead, set Library=portable in
+DarktablePortable.ini.
+
+Only one copy of darktable can run from this folder at a time.
+
+What is still written outside this folder
+-----------------------------------------
+  - .xmp sidecar files next to your photos (your edits, see above)
+  - Windows' own list of recent folders in file dialogs
+  - GPU driver shader caches (NVIDIA, AMD, Intel), kept by the driver itself
+
+darktable
+---------
+darktable is free software under the GNU General Public License v3.
+Source code: https://github.com/darktable-org/darktable
+The version included is listed in App\darktable-version.txt.
