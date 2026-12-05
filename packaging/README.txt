@@ -28,8 +28,8 @@ when darktable closes, so photos can be on any drive, under any drive letter.
 
 Your edits are saved in a sidecar file next to each photo, for example
 IMG_0001.CR3.xmp, and darktable reads it again the next time you open that
-photo. Keep "write sidecar file for each image" switched on in darktable's
-preferences (storage tab), or your edits will be lost.
+photo. The launcher keeps sidecar writing switched on in this mode, whatever
+darktable's preferences say, so edits can't be lost that way.
 
 To open a photo from your photo manager, set it to run:
 

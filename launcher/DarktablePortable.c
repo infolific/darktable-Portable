@@ -238,7 +238,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   int len = _snwprintf(cmd, BIG - 1,
                        L"\"%s\" --configdir \"%s\" --cachedir \"%s\" --tmpdir \"%s\"%s%s%s %s",
                        exe, configdir, cachedir, tmpdir,
-                       keep_library ? L"" : L" --library :memory:",
+                       keep_library ? L""
+                                    /* editor-only: edits live only in the .xmp sidecars, so
+                                       sidecar writing can't be allowed to be switched off */
+                                    : L" --library :memory: --conf \"write_sidecar_files=on import\"",
                        extra[0] ? L" " : L"", extra,
                        passthrough_args());
   if(len < 0)
