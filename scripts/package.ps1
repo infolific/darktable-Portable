@@ -86,6 +86,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $pkg "Data") | Out-Null
 Copy-Item $Launcher $pkg
 Copy-Item (Join-Path $RepoRoot "launcher\DarktablePortable.ini") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\README.txt") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.cmd") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.ps1") (Join-Path $pkg "App")
 @(
   "darktable $Version",
   "Installer: $($asset.browser_download_url)",

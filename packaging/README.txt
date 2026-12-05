@@ -20,6 +20,16 @@ Everything darktable keeps between sessions is in the Data folder:
 
 To move or back up darktable Portable, copy the whole folder.
 
+Bringing your settings over from another darktable
+--------------------------------------------------
+Close darktable, then double-click ImportSettings.cmd. It asks for up to two
+folders to search (for example D:\PortableApps), lists the darktable settings
+folders it finds (it always checks %LOCALAPPDATA%\darktable too), and copies
+the one you pick into Data\config: preferences, module presets, styles, tags,
+theme and user.css, keyboard shortcuts, Lua scripts and so on. It doesn't copy
+the other darktable's photo library. Your current portable settings are moved
+to Data\config-backup-<date> first; rename that folder back to config to undo.
+
 Editor-only mode (the default)
 ------------------------------
 darktable Portable is set up to be used as an image editor alongside another
