@@ -16,28 +16,25 @@ permissions:
   contents: read
 
 jobs:
-  launcher:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install MinGW-w64
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
-      - name: Build launcher
-        run: make -C launcher
-      - uses: actions/upload-artifact@v6
-        with:
-          name: launcher
-          path: launcher/DarktablePortable.exe
-
-  package:
-    needs: launcher
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: launcher
-          path: launcher
+      - name: Build launcher (MSVC)
+        shell: cmd
+        run: launcher\build-msvc.cmd
+      - name: Test launcher command line and RAW lookup
+        shell: pwsh
+        run: ./scripts/launcher-tests.ps1 -Launcher launcher/darktablePortable.exe
+      - name: Test settings import script
+        shell: pwsh
+        run: ./scripts/import-settings-tests.ps1
+      - name: Test Open with registration
+        shell: pwsh
+        run: ./scripts/openwith-tests.ps1
+      - name: Scan launcher with Microsoft Defender
+        shell: pwsh
+        run: ./scripts/defender-scan.ps1 -Path launcher/darktablePortable.exe
       - name: Package
         id: pkg
         shell: pwsh
@@ -49,24 +46,23 @@ jobs:
         run: |
           $t = Join-Path $env:RUNNER_TEMP "smoke"
           Expand-Archive -Path "${{ steps.pkg.outputs.zip }}" -DestinationPath $t
-          ./scripts/smoke-test.ps1 -Package (Join-Path $t "DarktablePortable")
-      - uses: actions/upload-artifact@v6
+          ./scripts/smoke-test.ps1 -Package (Join-Path $t "darktablePortable")
+      # one plain zip to download, not a zip inside GitHub's artifact zip
+      - uses: actions/upload-artifact@v7
         with:
-          name: DarktablePortable-${{ steps.pkg.outputs.version }}
-          path: |
-            dist/*.zip
-            dist/*.sha256
+          path: ${{ steps.pkg.outputs.zip }}
+          archive: false
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
-          pattern: DarktablePortable-*
+          pattern: darktablePortable-*
           merge-multiple: true
           path: dist
       - name: Create release
