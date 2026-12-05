@@ -235,6 +235,10 @@ static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wcha
   wchar_t full[MAX_PATH];
   DWORD n = GetFullPathNameW(input, MAX_PATH, full, NULL);
   if(n == 0 || n >= MAX_PATH || !is_file(full)) return RAW_NOT_APPLICABLE;
+  /* some programs pass 8.3 short names (IMG_12~1.PNG); the RAW has the long name */
+  wchar_t longname[MAX_PATH];
+  n = GetLongPathNameW(full, longname, MAX_PATH);
+  if(n > 0 && n < MAX_PATH) wcscpy(full, longname);
 
   const wchar_t *ext = PathFindExtensionW(full);
   if(*ext && for_each_ext(raw_exts, ext_matches, (void *)ext)) return RAW_NOT_APPLICABLE;
@@ -244,6 +248,18 @@ static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wcha
   PathRemoveExtensionW(stem);
   wcscpy(dir, full);
   PathRemoveFileSpecW(dir);
+
+  /* "IMG_1.DNG.png": a preview named after the whole RAW file name */
+  const wchar_t *inner = PathFindExtensionW(stem);
+  if(*inner && for_each_ext(raw_exts, ext_matches, (void *)inner))
+  {
+    wchar_t whole[MAX_PATH];
+    if(PathCombineW(whole, dir, stem) && is_file(whole))
+    {
+      wcscpy(out, whole);
+      return RAW_FOUND;
+    }
+  }
 
   /* same folder first */
   raw_search_t here = { dir, stem, out };
@@ -281,6 +297,104 @@ static BOOL dry_run(const wchar_t *cmd)
   return TRUE;
 }
 
+/* growable wide string */
+typedef struct { wchar_t *s; size_t len, cap; } wbuf_t;
+
+static void wb_add(wbuf_t *b, const wchar_t *t)
+{
+  size_t tl = wcslen(t);
+  if(b->len + tl + 1 > b->cap)
+  {
+    size_t cap = (b->cap ? b->cap * 2 : 1024);
+    while(cap < b->len + tl + 1) cap *= 2;
+    wchar_t *ns = b->s ? HeapReAlloc(GetProcessHeap(), 0, b->s, cap * sizeof(wchar_t))
+                       : HeapAlloc(GetProcessHeap(), 0, cap * sizeof(wchar_t));
+    if(!ns) return;
+    b->s = ns;
+    b->cap = cap;
+  }
+  memcpy(b->s + b->len, t, (tl + 1) * sizeof(wchar_t));
+  b->len += tl;
+}
+
+/* appends arg quoted for CommandLineToArgvW / the MS C runtime */
+static void wb_add_quoted(wbuf_t *b, const wchar_t *arg)
+{
+  wb_add(b, L" \"");
+  wchar_t one[2] = { 0, 0 };
+  size_t backslashes = 0;
+  for(const wchar_t *c = arg; *c; c++)
+  {
+    if(*c == L'\\') { backslashes++; continue; }
+    for(; backslashes; backslashes--) wb_add(b, L"\\");
+    if(*c == L'"') wb_add(b, L"\\\"");
+    else { one[0] = *c; wb_add(b, one); }
+  }
+  for(; backslashes; backslashes--) wb_add(b, L"\\\\"); /* doubled before the closing quote */
+  wb_add(b, L"\"");
+}
+
+/* Hands files to the darktable that is already running from this folder:
+ * appends their paths to Data\tmp\open-requests.txt, which the
+ * darktable_portable.lua script inside darktable picks up. */
+static BOOL send_to_running(const wchar_t *tmpdir, wchar_t **files, int count)
+{
+  wchar_t inbox[MAX_PATH];
+  _snwprintf(inbox, MAX_PATH - 1, L"%s\\open-requests.txt", tmpdir);
+  inbox[MAX_PATH - 1] = 0;
+  for(int attempt = 0; attempt < 50; attempt++) /* the script may be renaming it right now */
+  {
+    HANDLE h = CreateFileW(inbox, FILE_APPEND_DATA, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if(h == INVALID_HANDLE_VALUE) { Sleep(100); continue; }
+    for(int i = 0; i < count; i++)
+    {
+      int bytes = WideCharToMultiByte(CP_UTF8, 0, files[i], -1, NULL, 0, NULL, NULL);
+      char *buf = HeapAlloc(GetProcessHeap(), 0, bytes + 2);
+      if(!buf) continue;
+      WideCharToMultiByte(CP_UTF8, 0, files[i], -1, buf, bytes, NULL, NULL);
+      buf[bytes - 1] = '\r';
+      buf[bytes] = '\n';
+      DWORD written;
+      WriteFile(h, buf, (DWORD)bytes + 1, &written, NULL);
+      HeapFree(GetProcessHeap(), 0, buf);
+    }
+    CloseHandle(h);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+typedef struct { const wchar_t *exe; HWND found; } find_window_t;
+
+static BOOL CALLBACK find_darktable_window(HWND hwnd, LPARAM lp)
+{
+  find_window_t *f = (find_window_t *)lp;
+  if(!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER)) return TRUE;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if(!p) return TRUE;
+  wchar_t path[MAX_PATH];
+  DWORD len = MAX_PATH;
+  BOOL same = QueryFullProcessImageNameW(p, 0, path, &len) && !_wcsicmp(path, f->exe);
+  CloseHandle(p);
+  if(same && GetWindowTextLengthW(hwnd) > 0)
+  {
+    f->found = hwnd;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static void bring_darktable_to_front(const wchar_t *exe)
+{
+  find_window_t f = { exe, NULL };
+  EnumWindows(find_darktable_window, (LPARAM)&f);
+  if(!f.found) return;
+  if(IsIconic(f.found)) ShowWindow(f.found, SW_RESTORE);
+  SetForegroundWindow(f.found);
+}
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nShow)
 {
   (void)hInst; (void)hPrev; (void)lpCmdLine; (void)nShow;
@@ -295,18 +409,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   PathRemoveFileSpecW(g_root);
   size_t rl = wcslen(g_root);
   if(rl > 0 && g_root[rl - 1] == L'\\') g_root[rl - 1] = 0; /* "E:\" when run from a drive root */
-
-  BOOL already_running = FALSE;
-  HANDLE mutex = instance_mutex(&already_running);
-  if(already_running)
-  {
-    MessageBoxW(NULL,
-                L"darktable Portable is already running from this folder.\n\n"
-                L"darktable can only run once per settings folder. Close it, then try again.",
-                APP_NAME, MB_ICONINFORMATION | MB_OK);
-    if(mutex) CloseHandle(mutex);
-    return 1;
-  }
 
   wchar_t ini[MAX_PATH], exe[MAX_PATH];
   wchar_t configdir[MAX_PATH], cachedir[MAX_PATH], tmpdir[MAX_PATH], homedir[MAX_PATH];
@@ -346,46 +448,96 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   GetPrivateProfileStringW(INI_SECTION, L"OpenRaw", L"yes", find_raw_setting, 16, ini);
   const BOOL open_raw = _wcsicmp(find_raw_setting, L"no") && _wcsicmp(find_raw_setting, L"0")
                         && _wcsicmp(find_raw_setting, L"false");
+  const BOOL keep_library = !_wcsicmp(library, L"portable");
 
-  /* one non-RAW image given (a JPG or PNG from a photo manager)? open its RAW
-   * instead, and refuse to open the JPG/PNG itself: editing it would only
-   * leave a stray .xmp next to what is most likely the wrong file */
-  const wchar_t *user_args = passthrough_args();
-  wchar_t raw_arg[MAX_PATH + 2] = { 0 };
-  if(open_raw)
+  /* The arguments. When they are all files or folders (what a photo manager
+   * sends), each JPG/PNG/... is swapped for the RAW file with the same name.
+   * One without a RAW is left out rather than opened: editing it would only
+   * leave a stray .xmp next to what is most likely the wrong file. Arguments
+   * with darktable options are passed on untouched. */
+  int argc = 0;
+  LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if(!argv) argc = 0;
+  BOOL all_paths = argc > 1;
+  for(int i = 1; i < argc; i++)
+    if(argv[i][0] == L'-' || GetFileAttributesW(argv[i]) == INVALID_FILE_ATTRIBUTES) all_paths = FALSE;
+
+  int nfiles = 0;
+  wchar_t **files = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(wchar_t *) * (argc + 1));
+  wbuf_t missing = { 0 };
+  int nmissing = 0;
+  if(all_paths && files)
   {
-    int argc = 0;
-    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    wchar_t raw[MAX_PATH];
-    raw_result_t r = (argv && argc == 2) ? find_raw(argv[1], raw_exts, raw) : RAW_NOT_APPLICABLE;
-    if(r == RAW_FOUND)
+    for(int i = 1; i < argc; i++)
     {
-      _snwprintf(raw_arg, MAX_PATH + 1, L"\"%s\"", raw);
-      raw_arg[MAX_PATH + 1] = 0;
-      user_args = raw_arg;
-    }
-    else if(r == RAW_MISSING)
-    {
-      if(!dry_run(L"NO_RAW"))
+      wchar_t *path = HeapAlloc(GetProcessHeap(), 0, MAX_PATH * sizeof(wchar_t));
+      if(!path) continue;
+      raw_result_t r = open_raw ? find_raw(argv[i], raw_exts, path) : RAW_NOT_APPLICABLE;
+      if(r == RAW_MISSING)
       {
-        wchar_t msg[MAX_PATH + 512];
-        _snwprintf(msg, MAX_PATH + 511,
-                   L"No RAW file was found for:\n%s\n\n"
-                   L"darktable Portable looked for a file with the same name and one of these "
-                   L"extensions, in the same folder and in the folder above it:\n%s\n\n"
-                   L"darktable was not started.",
-                   argv[1], raw_exts);
-        msg[MAX_PATH + 511] = 0;
-        MessageBoxW(NULL, msg, APP_NAME, MB_ICONWARNING | MB_OK);
+        wb_add(&missing, L"\n");
+        wb_add(&missing, argv[i]);
+        nmissing++;
+        HeapFree(GetProcessHeap(), 0, path);
+        continue;
       }
-      LocalFree(argv);
-      if(mutex) CloseHandle(mutex);
-      return 2;
+      if(r == RAW_NOT_APPLICABLE)
+      {
+        DWORD fl = GetFullPathNameW(argv[i], MAX_PATH, path, NULL);
+        if(fl == 0 || fl >= MAX_PATH) wcsncpy(path, argv[i], MAX_PATH - 1), path[MAX_PATH - 1] = 0;
+      }
+      files[nfiles++] = path;
     }
-    if(argv) LocalFree(argv);
   }
 
-  const BOOL keep_library = !_wcsicmp(library, L"portable");
+  if(nmissing)
+  {
+    wbuf_t msg = { 0 };
+    wb_add(&msg, nmissing == 1 ? L"No RAW file was found for:" : L"No RAW files were found for:");
+    wb_add(&msg, missing.s);
+    wb_add(&msg, L"\n\ndarktable Portable looked for a file with the same name and one of these "
+                 L"extensions, in the same folder and in the folder above it:\n");
+    wb_add(&msg, raw_exts);
+    wb_add(&msg, nfiles ? L"\n\nThe other files will be opened." : L"\n\nNothing was opened.");
+    if(nfiles == 0)
+    {
+      wbuf_t dr = { 0 };
+      wb_add(&dr, L"NO_RAW");
+      wb_add(&dr, missing.s);
+      if(dry_run(dr.s)) return 2;
+    }
+    if(GetEnvironmentVariableW(L"DARKTABLE_PORTABLE_DRYRUN", NULL, 0) == 0)
+      MessageBoxW(NULL, msg.s, APP_NAME, MB_ICONWARNING | MB_OK);
+    if(nfiles == 0) return 2;
+  }
+
+  BOOL already_running = FALSE;
+  HANDLE mutex = instance_mutex(&already_running);
+  if(GetEnvironmentVariableW(L"DARKTABLE_PORTABLE_TEST_RUNNING", NULL, 0) > 0) already_running = TRUE;
+
+  if(already_running)
+  {
+    /* darktable can run only once per settings folder: hand the photos to it */
+    if(argc > 1 && !all_paths)
+    {
+      MessageBoxW(NULL,
+                  L"darktable Portable is already running from this folder.\n\n"
+                  L"Options can't be passed to a running darktable. Close it, then try again.",
+                  APP_NAME, MB_ICONINFORMATION | MB_OK);
+      if(mutex) CloseHandle(mutex);
+      return 1;
+    }
+    wbuf_t dr = { 0 };
+    wb_add(&dr, L"HANDOFF");
+    for(int i = 0; i < nfiles; i++) { wb_add(&dr, L"\n"); wb_add(&dr, files[i]); }
+    if(dry_run(dr.s)) { if(mutex) CloseHandle(mutex); return 0; }
+
+    if(nfiles && !send_to_running(tmpdir, files, nfiles))
+      fail(L"Could not pass the photo to the running darktable.%s", NULL);
+    bring_darktable_to_front(exe);
+    if(mutex) CloseHandle(mutex);
+    return 0;
+  }
 
   /* nothing else is running from this folder: start clean */
   empty_dir(tmpdir);
@@ -399,27 +551,42 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   SetEnvironmentVariableW(L"TMP", tmpdir);
   SetEnvironmentVariableW(L"TEMP", tmpdir);
   SetEnvironmentVariableW(L"GSETTINGS_BACKEND", L"memory");
+  /* where darktable_portable.lua looks for photos sent by later launches; Lua
+   * opens files with the ANSI code page, so prefer the 8.3 name of the folder */
+  wchar_t inbox_dir[MAX_PATH], inbox[MAX_PATH];
+  DWORD sl = GetShortPathNameW(tmpdir, inbox_dir, MAX_PATH);
+  if(sl == 0 || sl >= MAX_PATH) wcscpy(inbox_dir, tmpdir);
+  _snwprintf(inbox, MAX_PATH - 1, L"%s\\open-requests.txt", inbox_dir);
+  inbox[MAX_PATH - 1] = 0;
+  SetEnvironmentVariableW(L"DARKTABLE_PORTABLE_INBOX", inbox);
 
-  wchar_t *cmd = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, BIG * sizeof(wchar_t));
-  if(!cmd) return 1;
-  int len = _snwprintf(cmd, BIG - 1,
-                       L"\"%s\" --configdir \"%s\" --cachedir \"%s\" --tmpdir \"%s\"%s%s%s %s",
-                       exe, configdir, cachedir, tmpdir,
-                       keep_library ? L""
-                                    /* editor-only: edits live only in the .xmp sidecars, so
-                                       sidecar writing can't be allowed to be switched off */
-                                    : L" --library :memory: --conf \"write_sidecar_files=on import\"",
-                       extra[0] ? L" " : L"", extra,
-                       user_args);
-  if(len < 0)
+  wbuf_t cmd = { 0 };
+  wb_add(&cmd, L"\"");
+  wb_add(&cmd, exe);
+  wb_add(&cmd, L"\" --configdir");
+  wb_add_quoted(&cmd, configdir);
+  wb_add(&cmd, L" --cachedir");
+  wb_add_quoted(&cmd, cachedir);
+  wb_add(&cmd, L" --tmpdir");
+  wb_add_quoted(&cmd, tmpdir);
+  if(!keep_library)
+    /* editor-only: edits live only in the .xmp sidecars, so sidecar writing
+       can't be allowed to be switched off */
+    wb_add(&cmd, L" --library :memory: --conf \"write_sidecar_files=on import\"");
+  wb_add(&cmd, L" --luacmd \"require('darktable_portable')\"");
+  if(extra[0]) { wb_add(&cmd, L" "); wb_add(&cmd, extra); }
+  if(all_paths)
+    for(int i = 0; i < nfiles; i++) wb_add_quoted(&cmd, files[i]);
+  else if(argc > 1)
   {
-    fail(L"The command line is too long.%s", NULL);
-    return 1;
+    wb_add(&cmd, L" ");
+    wb_add(&cmd, passthrough_args());
   }
+  if(argv) LocalFree(argv);
+  if(!cmd.s) return 1;
 
-  if(dry_run(cmd))
+  if(dry_run(cmd.s))
   {
-    HeapFree(GetProcessHeap(), 0, cmd);
     if(mutex) CloseHandle(mutex);
     return 0;
   }
@@ -430,7 +597,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   STARTUPINFOW si = { 0 };
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi = { 0 };
-  if(!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, workdir, &si, &pi))
+  if(!CreateProcessW(exe, cmd.s, NULL, NULL, FALSE, 0, NULL, workdir, &si, &pi))
   {
     fail(L"darktable could not be started:\n%s", exe);
     return 1;
@@ -443,7 +610,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
 
   empty_dir(tmpdir);
 
-  HeapFree(GetProcessHeap(), 0, cmd);
   if(mutex)
   {
     ReleaseMutex(mutex);

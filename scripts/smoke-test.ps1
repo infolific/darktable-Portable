@@ -47,6 +47,30 @@ while (-not (Test-Path $dataDb) -and -not $proc.HasExited -and (Get-Date) -lt $d
 if (Test-Path $dataDb) {
   Write-Host "darktable created Data\config\data.db; letting it finish starting"
   Start-Sleep -Seconds 20
+
+  # A second launch with a photo should hand it to this darktable (via the Lua
+  # inbox script) instead of starting another one.
+  Add-Type -AssemblyName System.Drawing
+  $png = Join-Path $env:RUNNER_TEMP "handoff-test.png"
+  if (-not $env:RUNNER_TEMP) { $png = Join-Path ([IO.Path]::GetTempPath()) "handoff-test.png" }
+  $bmp = New-Object System.Drawing.Bitmap 64, 48
+  $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  # no RAW for a generated PNG, so let the PNG itself through for this test
+  "[DarktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode (Join-Path $Package "DarktablePortable.ini")
+  $second = Start-Process -FilePath $launcher -ArgumentList ('"' + $png + '"') -PassThru
+  if (-not $second.WaitForExit(30000)) { $failures += "second launch did not return" }
+  elseif ($second.ExitCode -ne 0) { $failures += "second launch exited with $($second.ExitCode)" }
+  $inbox = Join-Path $Package "Data\tmp\open-requests.txt"
+  $picked = $false
+  for ($i = 0; $i -lt 30; $i++) {
+    if (-not (Test-Path $inbox) -and -not (Test-Path "$inbox.work")) { $picked = $true; break }
+    Start-Sleep -Seconds 1
+  }
+  if ($picked) { Write-Host "running darktable picked up the photo from the second launch" }
+  else { $failures += "running darktable did not pick up the photo sent by a second launch (Lua inbox script not running?)" }
+  if ((Get-Process darktable -ErrorAction SilentlyContinue | Measure-Object).Count -gt 1) {
+    $failures += "a second darktable was started"
+  }
 } else {
   $failures += "darktable did not create Data\config\data.db within $TimeoutSeconds s"
 }

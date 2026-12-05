@@ -78,6 +78,11 @@ $p = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassTh
 if ($p.ExitCode -ne 0) { throw "Installer failed with exit code $($p.ExitCode)" }
 if (-not (Test-Path (Join-Path $appDir "bin\darktable.exe"))) { throw "bin\darktable.exe missing after install" }
 
+# Lua script that opens photos sent to an already running darktable.
+$luaDir = Join-Path $appDir "share\darktable\lua"
+New-Item -ItemType Directory -Force -Path $luaDir | Out-Null
+Copy-Item (Join-Path $RepoRoot "packaging\darktable_portable.lua") $luaDir
+
 # The installer's uninstaller is no use in a portable copy.
 Get-ChildItem $appDir -Filter "unins*" | Remove-Item -Force
 

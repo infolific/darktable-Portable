@@ -10,7 +10,9 @@ param([Parameter(Mandatory = $true)][string]$Launcher)
 $ErrorActionPreference = "Stop"
 $Launcher = (Resolve-Path $Launcher).Path
 
-$root = Join-Path ([IO.Path]::GetTempPath()) ("dtp-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+# not under %TEMP%: on some machines that path holds 8.3 short names, while the
+# launcher reports the long names of the files it finds
+$root = Join-Path (Split-Path -Parent $PSScriptRoot) ("build\launcher-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $pkg = Join-Path $root "Portable"
 $photos = Join-Path $root "My Photos"
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App\darktable\bin"), (Join-Path $photos "Exports") | Out-Null
@@ -27,6 +29,10 @@ $d_jpg   = New-File "IMG_D.png"                                            # no 
 $e_raw   = New-File "IMG_E.RAF"                                            # RAW given directly
 $f_jpg   = New-File "Exports\IMG_F.jpg"; $f_near = New-File "Exports\IMG_F.DNG"; $f_far = New-File "IMG_F.DNG"
 $g_jpg   = New-File "IMG_G.jpg";  $g_raw1 = New-File "IMG_G.DNG"; $g_raw2 = New-File "IMG_G.CR2"  # list order decides
+$h_png   = New-File "IMG_H.png";  $h_raw = New-File "IMG_H.dng"           # lowercase .png and .dng
+$i_png   = New-File "2024.05.01 Shoot 007.png"; $i_raw = New-File "2024.05.01 Shoot 007.DNG"  # dots in the name
+$j_png   = New-File "IMG_J.DNG.png"; $j_raw = New-File "IMG_J.DNG"        # preview named after the RAW file
+$k_png   = New-File "Exports\IMG_K.PNG"; $k_raw = New-File "IMG_K.Dng"     # parent folder, mixed case
 
 $out = Join-Path $root "cmd.txt"
 $env:DARKTABLE_PORTABLE_DRYRUN = $out
@@ -41,7 +47,7 @@ function Opened([string[]]$launchArgs) {
     $p = Start-Process -FilePath $exe -Wait -PassThru
   }
   $cmd = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { "" }
-  if ($cmd -eq "NO_RAW") { return "<no RAW, exit $($p.ExitCode)>" }
+  if ($cmd -like "NO_RAW*") { return "<no RAW, exit $($p.ExitCode)>" }
   if ($p.ExitCode -ne 0) { return "<exit $($p.ExitCode)>" }
   if ($launchArgs.Count -ne 1) { return $cmd }
   $m = [regex]::Match($cmd, '"([^"]+)"\s*$')
@@ -61,16 +67,36 @@ Check "no RAW: darktable is not started"       (Opened @($d_jpg)) "<no RAW, exit
 Check "RAW passed directly is kept"            (Opened @($e_raw)) $e_raw
 Check "same folder wins over parent"           (Opened @($f_jpg)) $f_near
 Check "extension list order decides (CR2 before DNG)" (Opened @($g_jpg)) $g_raw2
+Check "PNG opens lowercase .dng"                (Opened @($h_png)) $h_raw
+Check "dots in the file name"                   (Opened @($i_png)) $i_raw
+Check "IMG.DNG.png opens IMG.DNG"               (Opened @($j_png)) $j_raw
+Check "mixed-case PNG, RAW in parent folder"    (Opened @($k_png)) $k_raw
+
+$short = (New-Object -ComObject Scripting.FileSystemObject).GetFile($h_png).ShortPath
+if ($short -ne $h_png) { Check "8.3 short path of the PNG still finds the RAW" (Opened @($short)) $h_raw }
+else { Write-Host "skip 8.3 short names are off on this drive" }
 
 $cmd = Opened @()
 if ($cmd -match '--library :memory:' -and $cmd -match 'write_sidecar_files=on import' -and $cmd -match '--configdir') {
   Write-Host "ok   no arguments: portable options present"
 } else { Write-Host "FAIL no arguments: $cmd"; $failures++ }
 
-$cmd = Opened @($a_jpg, $b_jpg)
-if ($cmd -match [regex]::Escape($a_jpg) -and $cmd -match [regex]::Escape($b_jpg)) {
-  Write-Host "ok   two files are passed through unchanged"
-} else { Write-Host "FAIL two files: $cmd"; $failures++ }
+$cmd = Opened @($a_jpg, $d_jpg, $e_raw)
+if ($cmd -match [regex]::Escape($a_raw) -and $cmd -match [regex]::Escape($e_raw) -and $cmd -notmatch [regex]::Escape($d_jpg)) {
+  Write-Host "ok   several files: RAWs swapped in, the PNG without RAW left out"
+} else { Write-Host "FAIL several files: $cmd"; $failures++ }
+
+if ($cmd -match "require\('darktable_portable'\)") { Write-Host "ok   Lua inbox script is loaded" }
+else { Write-Host "FAIL --luacmd missing: $cmd"; $failures++ }
+
+# darktable already running: the photo goes to the running instance
+$env:DARKTABLE_PORTABLE_TEST_RUNNING = "1"
+$cmd = Opened @($c_jpg, $a_jpg)
+Remove-Item Env:DARKTABLE_PORTABLE_TEST_RUNNING
+$lines = $cmd -split "`n"
+if ($lines[0] -eq "HANDOFF" -and $lines[1] -ieq $c_raw -and $lines[2] -ieq $a_raw) {
+  Write-Host "ok   already running: RAWs are handed to the running darktable"
+} else { Write-Host "FAIL hand-off: $cmd"; $failures++ }
 
 "[DarktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode $ini
 Check "OpenRaw=no keeps the JPG"               (Opened @($a_jpg)) $a_jpg
