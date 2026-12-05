@@ -1,0 +1,35 @@
+name: Defender check (MinGW vs MSVC launcher)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [msvc-launcher]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build MSVC launcher
+        shell: cmd
+        run: |
+          launcher\build-msvc.cmd
+          copy launcher\DarktablePortable.exe launcher-msvc.exe
+      - name: Fetch MinGW launcher from the last main build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $run = gh run list --repo $env:GITHUB_REPOSITORY --branch main --workflow build.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          gh run download $run --repo $env:GITHUB_REPOSITORY --name launcher --dir mingw
+          Copy-Item mingw/DarktablePortable.exe launcher-mingw.exe
+      - name: Scan both
+        shell: pwsh
+        run: ./scripts/defender-scan.ps1 -Path launcher-mingw.exe, launcher-msvc.exe -ReportOnly
