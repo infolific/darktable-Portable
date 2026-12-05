@@ -200,25 +200,76 @@ static BOOL ext_matches(const wchar_t *ext, void *ctx)
   return !_wcsicmp(ext, (const wchar_t *)ctx);
 }
 
-typedef struct
-{
-  const wchar_t *dir;  /* folder to look in */
-  const wchar_t *stem; /* file name without extension */
-  wchar_t *out;        /* MAX_PATH */
-} raw_search_t;
+/* position of ext in the RAW extension list (case-insensitive), or -1 */
+typedef struct { const wchar_t *ext; int index, found; } ext_rank_t;
 
-static BOOL try_candidate(const wchar_t *ext, void *ctx)
+static BOOL rank_step(const wchar_t *ext, void *ctx)
 {
-  raw_search_t *s = (raw_search_t *)ctx;
-  wchar_t name[MAX_PATH], candidate[MAX_PATH];
-  int n = _snwprintf(name, MAX_PATH - 1, L"%s%s", s->stem, ext);
-  if(n < 0 || n >= MAX_PATH - 1) return FALSE;
-  name[MAX_PATH - 1] = 0;
-  if(!PathCombineW(candidate, s->dir, name)) return FALSE;
-  if(!is_file(candidate)) return FALSE;
-  /* NTFS is case-insensitive, so this finds IMG_1.arw for ".ARW" too */
-  wcscpy(s->out, candidate);
-  return TRUE;
+  ext_rank_t *r = (ext_rank_t *)ctx;
+  if(!_wcsicmp(ext, r->ext)) { r->found = r->index; return TRUE; }
+  r->index++;
+  return FALSE;
+}
+
+static int ext_rank(const wchar_t *raw_exts, const wchar_t *ext)
+{
+  ext_rank_t r = { ext, 0, -1 };
+  if(*ext) for_each_ext(raw_exts, rank_step, &r);
+  return r.found;
+}
+
+/* Looks in dir for <stem>.<RAW extension>, comparing names without regard to
+ * case. Reading the folder instead of testing for IMG.DNG, IMG.CR2 ... by name
+ * matters on case-sensitive file systems such as Cryptomator vaults, where
+ * IMG.DNG doesn't find IMG.dng. The earliest extension in the list wins. */
+static BOOL find_raw_in_dir(const wchar_t *dir, const wchar_t *stem, const wchar_t *raw_exts, wchar_t *out)
+{
+  wchar_t pattern[MAX_PATH];
+  if(!PathCombineW(pattern, dir, L"*")) return FALSE;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL,
+                              FIND_FIRST_EX_LARGE_FETCH);
+  if(h == INVALID_HANDLE_VALUE) return FALSE;
+  const size_t stem_len = wcslen(stem);
+  int best = -1;
+  wchar_t best_name[MAX_PATH] = { 0 };
+  do
+  {
+    if(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    const wchar_t *name = fd.cFileName;
+    const wchar_t *ext = PathFindExtensionW(name);
+    if((size_t)(ext - name) != stem_len || _wcsnicmp(name, stem, stem_len)) continue;
+    const int rank = ext_rank(raw_exts, ext);
+    if(rank >= 0 && (best < 0 || rank < best))
+    {
+      best = rank;
+      wcscpy(best_name, name);
+    }
+  } while(FindNextFileW(h, &fd));
+  FindClose(h);
+  return best >= 0 && PathCombineW(out, dir, best_name) != NULL;
+}
+
+/* is there a file called exactly name (any case) in dir? */
+static BOOL find_name_in_dir(const wchar_t *dir, const wchar_t *name, wchar_t *out)
+{
+  wchar_t pattern[MAX_PATH];
+  if(!PathCombineW(pattern, dir, L"*")) return FALSE;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL,
+                              FIND_FIRST_EX_LARGE_FETCH);
+  if(h == INVALID_HANDLE_VALUE) return FALSE;
+  BOOL found = FALSE;
+  do
+  {
+    if(!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !_wcsicmp(fd.cFileName, name))
+    {
+      found = PathCombineW(out, dir, fd.cFileName) != NULL;
+      break;
+    }
+  } while(FindNextFileW(h, &fd));
+  FindClose(h);
+  return found;
 }
 
 typedef enum
@@ -250,28 +301,18 @@ static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wcha
   PathRemoveFileSpecW(dir);
 
   /* "IMG_1.DNG.png": a preview named after the whole RAW file name */
-  const wchar_t *inner = PathFindExtensionW(stem);
-  if(*inner && for_each_ext(raw_exts, ext_matches, (void *)inner))
-  {
-    wchar_t whole[MAX_PATH];
-    if(PathCombineW(whole, dir, stem) && is_file(whole))
-    {
-      wcscpy(out, whole);
-      return RAW_FOUND;
-    }
-  }
+  if(ext_rank(raw_exts, PathFindExtensionW(stem)) >= 0 && find_name_in_dir(dir, stem, out))
+    return RAW_FOUND;
 
   /* same folder first */
-  raw_search_t here = { dir, stem, out };
-  if(for_each_ext(raw_exts, try_candidate, &here)) return RAW_FOUND;
+  if(find_raw_in_dir(dir, stem, raw_exts, out)) return RAW_FOUND;
 
   /* then the parent folder, unless the photo sits at the root of a drive */
   if(PathIsRootW(dir)) return RAW_MISSING;
   wchar_t parent[MAX_PATH];
   wcscpy(parent, dir);
   if(!PathRemoveFileSpecW(parent)) return RAW_MISSING;
-  raw_search_t up = { parent, stem, out };
-  return for_each_ext(raw_exts, try_candidate, &up) ? RAW_FOUND : RAW_MISSING;
+  return find_raw_in_dir(parent, stem, raw_exts, out) ? RAW_FOUND : RAW_MISSING;
 }
 
 /* With DARKTABLE_PORTABLE_DRYRUN set to a file path, the launcher writes the

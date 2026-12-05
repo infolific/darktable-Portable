@@ -72,6 +72,16 @@ Check "dots in the file name"                   (Opened @($i_png)) $i_raw
 Check "IMG.DNG.png opens IMG.DNG"               (Opened @($j_png)) $j_raw
 Check "mixed-case PNG, RAW in parent folder"    (Opened @($k_png)) $k_raw
 
+# case-sensitive folder, like a Cryptomator vault: IMG.DNG must not be assumed to find IMG.dng
+$cs = Join-Path $root "CaseSensitive"
+New-Item -ItemType Directory -Force -Path $cs | Out-Null
+& fsutil.exe file setCaseSensitiveInfo $cs enable 2>&1 | Out-Host
+if ($LASTEXITCODE -eq 0) {
+  $cs_jpg = Join-Path $cs "PXL_20261009_204739541.jpg"; Set-Content $cs_jpg "x"
+  $cs_raw = Join-Path $cs "PXL_20261009_204739541.dng"; Set-Content $cs_raw "x"
+  Check "case-sensitive folder: .jpg finds lowercase .dng" (Opened @($cs_jpg)) $cs_raw
+} else { Write-Host "skip case-sensitive folders not available here" }
+
 $short = (New-Object -ComObject Scripting.FileSystemObject).GetFile($h_png).ShortPath
 if ($short -ne $h_png) { Check "8.3 short path of the PNG still finds the RAW" (Opened @($short)) $h_raw }
 else { Write-Host "skip 8.3 short names are off on this drive" }
