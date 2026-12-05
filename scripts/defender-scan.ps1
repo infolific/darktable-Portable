@@ -1,6 +1,10 @@
 <#
 .SYNOPSIS
   Scans files with Microsoft Defender and fails if any is flagged.
+.NOTES
+  GitHub's Windows runners have Defender's cloud protection off, so this
+  catches signature-based detections only. Cloud machine-learning verdicts
+  (names ending in "!ml") show up only on PCs with cloud protection on.
 .PARAMETER Path
   One or more files to scan.
 .PARAMETER ReportOnly
