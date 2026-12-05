@@ -2,43 +2,46 @@
 
 A portable build of [darktable](https://www.darktable.org/) for Windows 10 and later (64-bit). Everything darktable keeps between sessions stays in the app's own folder, so it can run from a USB drive or any folder without installing.
 
-This repository holds no darktable code. It packages the official darktable Windows release with a small launcher, `darktablePortable.exe`.
+This repository holds no darktable code. It packages the official darktable Windows release with a small launcher, `darktablePortable.exe`, and a few helper scripts.
 
-## How it works
+## Download
 
-The launcher starts the bundled `darktable.exe` with:
+Each push builds `darktablePortable-<darktable version>.zip` on the [Actions page](../../actions). Pushing a `v*` tag also publishes it on the [Releases page](../../releases). Unzip it anywhere and start `darktablePortable.exe`. `README.txt` inside the zip is the user guide.
 
-- `--configdir Data\config`, `--cachedir Data\cache`, `--tmpdir Data\tmp`
-- `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `TMP` and `TEMP` pointed into `Data\`, which catches the files darktable and its libraries write outside those three folders (log file, AI models, G'MIC LUT cache, Lensfun updates, GTK's recent-files list)
-- `GSETTINGS_BACKEND=memory`, so GTK's file dialog doesn't store state in the registry
-- `--library :memory:` by default (editor-only mode, below)
+## What the launcher does
 
-It also empties `Data\tmp` before and after each run, clears stale database lock files carried over from another PC, and allows one running copy per portable folder.
+- Starts the bundled darktable with `--configdir Data\config`, `--cachedir Data\cache` and `--tmpdir Data\tmp`, and points `HOME`, `XDG_*`, `TMP` and `TEMP` into `Data\`. That also catches the files darktable and its libraries write outside those folders (log file, AI models, G'MIC LUT cache, Lensfun updates, GTK's recent-files list). `GSETTINGS_BACKEND=memory` keeps GTK's file dialog out of the registry.
+- **Editor-only mode** (default): `--library :memory:`, so no photo paths are stored and photos can be on any drive. Edits are kept in `.xmp` sidecars next to each photo, and sidecar writing is forced on. `Library=portable` in `darktablePortable.ini` keeps a library instead.
+- **RAW lookup**: given a JPG, PNG or other non-RAW file (say from a photo manager), it opens the RAW file with the same name, from the same folder or the one above, matching names regardless of case (Cryptomator vaults are case-sensitive). With no RAW, it shows a popup and opens nothing. The extensions and an on/off switch are in the `.ini`.
+- **One darktable at a time**: a second launch hands its photos to the running darktable. It writes them to `Data\tmp\open-requests.txt`, where `darktable_portable.lua` (loaded with `--luacmd`) picks them up and opens them in the darkroom.
+- Empties `Data\tmp` before and after each run and clears stale database locks carried over from another PC.
 
-### Editor-only mode
+## Helper scripts in the zip
 
-darktable Portable is set up as an image editor alongside another photo manager. darktable's photo library is kept in memory and discarded when it closes, so no photo paths are stored and photos can be on any drive. Edits are saved in `.xmp` sidecars next to each photo and read back the next time it's opened. Set `Library=portable` in `darktablePortable.ini` to keep a persistent library instead.
+| Script | Does |
+| --- | --- |
+| `ImportSettings.cmd` | Searches up to two folders for another darktable's settings, then copies the one you pick into `Data\config` (not its photo library). Backs up the current settings first. |
+| `AddToOpenWith.cmd` / `RemoveFromOpenWith.cmd` | Lists the launcher under Explorer's "Open with" for RAW, JPG, PNG and TIFF files. Current user only, never the default app. |
 
-## Folder layout
+## Repository layout
 
-```
-darktablePortable\
-  darktablePortable.exe     launcher
-  darktablePortable.ini     settings
-  README.txt
-  App\darktable\            unmodified official darktable install
-  Data\                     created on first run: config, cache, home, xdg, tmp
-```
+| Path | What |
+| --- | --- |
+| `launcher/` | `darktablePortable.c`, its resources, `.ini`, and `build-msvc.cmd` |
+| `packaging/` | Files copied into the zip: `README.txt`, the helper scripts, `darktable_portable.lua` |
+| `scripts/package.ps1` | Downloads the official installer, checks its SHA-256 against GitHub's record, installs it silently into the package and zips it |
+| `scripts/*-tests.ps1`, `smoke-test.ps1` | Tests run by CI; the smoke test starts darktable and checks nothing is written outside the folder |
+| `.github/workflows/build.yml` | Builds, tests, packages and smoke-tests on Windows; publishes a release for `v*` tags |
 
-## Building
+## Building locally
 
-The GitHub Actions workflow builds a zip on every push and attaches it to a GitHub release when a `v*` tag is pushed. To pick a darktable version, run the workflow manually with `darktable_version`.
+On Windows with Visual Studio or its Build Tools (C++ workload):
 
-Locally:
+1. `launcher\build-msvc.cmd`
+2. `pwsh scripts\launcher-tests.ps1 -Launcher launcher\darktablePortable.exe`
+3. `pwsh scripts\package.ps1 -Version 5.6.2`. This runs the official installer silently into `build\`, so use a throwaway machine or VM.
 
-1. Build the launcher with MinGW-w64: `make -C launcher` (Linux: `apt install gcc-mingw-w64-x86-64`).
-2. On Windows, run `pwsh scripts\package.ps1 -Version 5.6.0`. It runs the official installer silently into `build\`, so use a throwaway machine or VM.
-3. Optionally check the result: `pwsh scripts\smoke-test.ps1 -Package build\darktablePortable`.
+To pick a darktable version in CI, run the workflow manually with `darktable_version`; otherwise it uses the latest release.
 
 ## Licence
 

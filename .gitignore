@@ -1,6 +1,5 @@
 build/
 dist/
 launcher/*.exe
-launcher/*.o
 launcher/*.obj
 launcher/*.res
