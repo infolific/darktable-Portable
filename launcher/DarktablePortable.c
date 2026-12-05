@@ -18,7 +18,8 @@
  * when the only argument is a non-RAW image (say a JPG or PNG preview from a
  * photo manager), the launcher looks for a RAW file with the same name, first
  * in the same folder and then in the parent folder, and opens that instead.
- * The RAW extensions come from RawExtensions in DarktablePortable.ini.
+ * If there is none, darktable is not started. The RAW extensions come from
+ * RawExtensions in DarktablePortable.ini.
  *
  * Windows 10 or later.
  */
@@ -220,17 +221,23 @@ static BOOL try_candidate(const wchar_t *ext, void *ctx)
   return TRUE;
 }
 
+typedef enum
+{
+  RAW_NOT_APPLICABLE, /* not an existing file, or already a RAW file: pass it on */
+  RAW_FOUND,          /* out holds the RAW file to open instead */
+  RAW_MISSING         /* a non-RAW file with no RAW next to it */
+} raw_result_t;
+
 /* If input is an existing non-RAW file, look for a RAW file with the same
- * name in its folder, then in the parent folder. Returns TRUE and fills
- * out (MAX_PATH) when one is found. */
-static BOOL find_raw(const wchar_t *input, const wchar_t *raw_exts, wchar_t *out)
+ * name in its folder, then in the parent folder (out: MAX_PATH). */
+static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wchar_t *out)
 {
   wchar_t full[MAX_PATH];
   DWORD n = GetFullPathNameW(input, MAX_PATH, full, NULL);
-  if(n == 0 || n >= MAX_PATH || !is_file(full)) return FALSE;
+  if(n == 0 || n >= MAX_PATH || !is_file(full)) return RAW_NOT_APPLICABLE;
 
   const wchar_t *ext = PathFindExtensionW(full);
-  if(*ext && for_each_ext(raw_exts, ext_matches, (void *)ext)) return FALSE; /* already RAW */
+  if(*ext && for_each_ext(raw_exts, ext_matches, (void *)ext)) return RAW_NOT_APPLICABLE;
 
   wchar_t stem[MAX_PATH], dir[MAX_PATH];
   wcscpy(stem, PathFindFileNameW(full));
@@ -240,15 +247,15 @@ static BOOL find_raw(const wchar_t *input, const wchar_t *raw_exts, wchar_t *out
 
   /* same folder first */
   raw_search_t here = { dir, stem, out };
-  if(for_each_ext(raw_exts, try_candidate, &here)) return TRUE;
+  if(for_each_ext(raw_exts, try_candidate, &here)) return RAW_FOUND;
 
   /* then the parent folder, unless the photo sits at the root of a drive */
-  if(PathIsRootW(dir)) return FALSE;
+  if(PathIsRootW(dir)) return RAW_MISSING;
   wchar_t parent[MAX_PATH];
   wcscpy(parent, dir);
-  if(!PathRemoveFileSpecW(parent)) return FALSE;
+  if(!PathRemoveFileSpecW(parent)) return RAW_MISSING;
   raw_search_t up = { parent, stem, out };
-  return for_each_ext(raw_exts, try_candidate, &up);
+  return for_each_ext(raw_exts, try_candidate, &up) ? RAW_FOUND : RAW_MISSING;
 }
 
 /* With DARKTABLE_PORTABLE_DRYRUN set to a file path, the launcher writes the
@@ -340,7 +347,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   const BOOL open_raw = _wcsicmp(find_raw_setting, L"no") && _wcsicmp(find_raw_setting, L"0")
                         && _wcsicmp(find_raw_setting, L"false");
 
-  /* one non-RAW image given (a JPG or PNG from a photo manager)? open its RAW instead */
+  /* one non-RAW image given (a JPG or PNG from a photo manager)? open its RAW
+   * instead, and refuse to open the JPG/PNG itself: editing it would only
+   * leave a stray .xmp next to what is most likely the wrong file */
   const wchar_t *user_args = passthrough_args();
   wchar_t raw_arg[MAX_PATH + 2] = { 0 };
   if(open_raw)
@@ -348,14 +357,34 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     wchar_t raw[MAX_PATH];
-    if(argv && argc == 2 && find_raw(argv[1], raw_exts, raw))
+    raw_result_t r = (argv && argc == 2) ? find_raw(argv[1], raw_exts, raw) : RAW_NOT_APPLICABLE;
+    if(r == RAW_FOUND)
     {
       _snwprintf(raw_arg, MAX_PATH + 1, L"\"%s\"", raw);
       raw_arg[MAX_PATH + 1] = 0;
       user_args = raw_arg;
     }
+    else if(r == RAW_MISSING)
+    {
+      if(!dry_run(L"NO_RAW"))
+      {
+        wchar_t msg[MAX_PATH + 512];
+        _snwprintf(msg, MAX_PATH + 511,
+                   L"No RAW file was found for:\n%s\n\n"
+                   L"darktable Portable looked for a file with the same name and one of these "
+                   L"extensions, in the same folder and in the folder above it:\n%s\n\n"
+                   L"darktable was not started.",
+                   argv[1], raw_exts);
+        msg[MAX_PATH + 511] = 0;
+        MessageBoxW(NULL, msg, APP_NAME, MB_ICONWARNING | MB_OK);
+      }
+      LocalFree(argv);
+      if(mutex) CloseHandle(mutex);
+      return 2;
+    }
     if(argv) LocalFree(argv);
   }
+
   const BOOL keep_library = !_wcsicmp(library, L"portable");
 
   /* nothing else is running from this folder: start clean */

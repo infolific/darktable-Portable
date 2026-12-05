@@ -40,8 +40,9 @@ function Opened([string[]]$launchArgs) {
   } else {
     $p = Start-Process -FilePath $exe -Wait -PassThru
   }
+  $cmd = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { "" }
+  if ($cmd -eq "NO_RAW") { return "<no RAW, exit $($p.ExitCode)>" }
   if ($p.ExitCode -ne 0) { return "<exit $($p.ExitCode)>" }
-  $cmd = [IO.File]::ReadAllText($out)
   if ($launchArgs.Count -ne 1) { return $cmd }
   $m = [regex]::Match($cmd, '"([^"]+)"\s*$')
   if ($m.Success) { return $m.Groups[1].Value }
@@ -56,7 +57,7 @@ function Check($name, $actual, $expected) {
 Check "JPG opens RAW in same folder"           (Opened @($a_jpg)) $a_raw
 Check "lowercase RAW extension is found"       (Opened @($b_jpg)) $b_raw
 Check "RAW in parent folder is found"          (Opened @($c_jpg)) $c_raw
-Check "no RAW: the PNG itself opens"           (Opened @($d_jpg)) $d_jpg
+Check "no RAW: darktable is not started"       (Opened @($d_jpg)) "<no RAW, exit 2>"
 Check "RAW passed directly is kept"            (Opened @($e_raw)) $e_raw
 Check "same folder wins over parent"           (Opened @($f_jpg)) $f_near
 Check "extension list order decides (CR2 before DNG)" (Opened @($g_jpg)) $g_raw2
