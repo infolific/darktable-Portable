@@ -33,6 +33,8 @@ jobs:
         with:
           name: launcher
           path: launcher/DarktablePortable.exe
+          # only hands the launcher to the package job; not meant for download
+          retention-days: 1
 
   package:
     needs: launcher
