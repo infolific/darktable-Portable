@@ -13,7 +13,7 @@ $pkg = Join-Path $RepoRoot ("build\openwith-test-" + [guid]::NewGuid().ToString(
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App") | Out-Null
 Set-Content (Join-Path $pkg "darktablePortable.exe") "stand-in"
 Copy-Item (Join-Path $RepoRoot "packaging\OpenWith.ps1") (Join-Path $pkg "App")
-Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.ini") $pkg
+Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.default.ini") (Join-Path $pkg "App")
 $script = Join-Path $pkg "App\OpenWith.ps1"
 $exe = Join-Path $pkg "darktablePortable.exe"
 $app = "HKCU:\Software\Classes\Applications\darktablePortable.exe"

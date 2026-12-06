@@ -31,6 +31,7 @@ $appKey = "$classes\Applications\$exeName"
 # launcher), plus the exports and previews a photo manager tends to hand over.
 $rawExts = ".ARW .CR2 .CR3 .NEF .ORF .RAF .DNG .SRW .RW2"
 $ini = Join-Path $PortableRoot "darktablePortable.ini"
+if (-not (Test-Path $ini)) { $ini = Join-Path $PortableRoot "App\darktablePortable.default.ini" }
 if (Test-Path $ini) {
   $line = Get-Content $ini | Where-Object { $_ -match '^\s*RawExtensions\s*=' } | Select-Object -First 1
   if ($line) { $rawExts = ($line -split '=', 2)[1] }

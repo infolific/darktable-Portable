@@ -20,6 +20,8 @@ Copy-Item $Launcher (Join-Path $pkg "darktablePortable.exe")
 Set-Content (Join-Path $pkg "App\darktable\bin\darktable.exe") "stand-in"
 $exe = Join-Path $pkg "darktablePortable.exe"
 $ini = Join-Path $pkg "darktablePortable.ini"
+$defaultIni = Join-Path $pkg "App\darktablePortable.default.ini"
+Copy-Item (Join-Path (Split-Path -Parent $PSScriptRoot) "launcher\darktablePortable.default.ini") $defaultIni
 
 function New-File($rel) { $p = Join-Path $photos $rel; Set-Content $p "x"; return $p }
 $a_jpg   = New-File "IMG_A.jpg";  $a_raw = New-File "IMG_A.CR3"
@@ -61,6 +63,14 @@ function Check($name, $actual, $expected) {
 }
 
 Check "JPG opens RAW in same folder"           (Opened @($a_jpg)) $a_raw
+Check "first run makes darktablePortable.ini from the default" ((Test-Path $ini) -and
+  ((Get-Content -Raw $ini) -eq (Get-Content -Raw $defaultIni)))
+Set-Content $ini "[darktablePortable]`r`nExtraArgs=--my-own`r`n"
+Set-Content $defaultIni "[darktablePortable]`r`nExtraArgs=--from-default`r`n"
+$cmd = Opened @()
+Check "an existing darktablePortable.ini is never replaced" (($cmd -match "--my-own") -and ($cmd -notmatch "--from-default"))
+Remove-Item $ini
+Copy-Item (Join-Path (Split-Path -Parent $PSScriptRoot) "launcher\darktablePortable.default.ini") $defaultIni
 Check "lowercase RAW extension is found"       (Opened @($b_jpg)) $b_raw
 Check "RAW in parent folder is found"          (Opened @($c_jpg)) $c_raw
 Check "no RAW: darktable is not started"       (Opened @($d_jpg)) "<no RAW, exit 2>"
