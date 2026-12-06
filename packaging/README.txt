@@ -31,11 +31,28 @@ out again; run that before deleting this folder.
 
 Updating to a new version
 -------------------------
-Close darktable, then copy the new zip's darktablePortable folder over this
-one. Your Data folder and darktablePortable.ini are kept. Builds before
-December 2026 were named DarktablePortable; your old settings still work with
-the new name. If you used AddToOpenWith.cmd with an old build, run
-RemoveFromOpenWith.cmd from it first, then AddToOpenWith.cmd from the new one.
+Close darktable, then drag the new darktablePortable-<version>.zip onto
+Update.cmd (or double-click Update.cmd and pick the zip). It:
+  - backs up your settings (Data\config, Data\xdg and darktablePortable.ini)
+    to Backups\<date>
+  - replaces the App folder and the files next to darktablePortable.exe
+  - never touches the Data folder or your darktablePortable.ini
+  - puts the old version back if anything goes wrong
+
+You can also unpack the new zip over this folder by hand: the zip contains no
+Data folder and no darktablePortable.ini, so your settings stay as they are.
+(Old files from the previous version may stay behind in App that way; Update.cmd
+avoids that.)
+
+darktablePortable.ini is yours to edit. It is made from
+App\darktablePortable.default.ini the first time darktable Portable starts, and
+new versions never overwrite it. New options, if any, appear in the default
+file; delete darktablePortable.ini to start again from the defaults.
+
+Builds before December 2026 were named DarktablePortable; your old settings
+still work with the new name. If you used AddToOpenWith.cmd with an old build,
+run RemoveFromOpenWith.cmd from it first, then AddToOpenWith.cmd from the new
+one.
 
 Bringing your settings over from another darktable
 --------------------------------------------------

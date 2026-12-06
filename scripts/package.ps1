@@ -87,15 +87,20 @@ Copy-Item (Join-Path $RepoRoot "packaging\darktable_portable.lua") $luaDir
 Get-ChildItem $appDir -Filter "unins*" | Remove-Item -Force
 
 $pkg = Join-Path $Work "darktablePortable"
-New-Item -ItemType Directory -Force -Path (Join-Path $pkg "Data") | Out-Null
+# no Data folder in the zip: the launcher creates it, and unpacking over an
+# existing install then has nothing to put there
 Copy-Item $Launcher $pkg
-Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.ini") $pkg
+# only a default .ini: the launcher makes darktablePortable.ini from it on first run,
+# so unpacking a new version over an old one never overwrites the user's settings
+Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.default.ini") (Join-Path $pkg "App")
 Copy-Item (Join-Path $RepoRoot "packaging\README.txt") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\ImportSettings.ps1") (Join-Path $pkg "App")
 Copy-Item (Join-Path $RepoRoot "packaging\AddToOpenWith.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\RemoveFromOpenWith.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\OpenWith.ps1") (Join-Path $pkg "App")
+Copy-Item (Join-Path $RepoRoot "packaging\Update.cmd") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\Update.ps1") (Join-Path $pkg "App")
 @(
   "darktable $Version",
   "Installer: $($asset.browser_download_url)",

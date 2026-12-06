@@ -5,7 +5,7 @@
  * Layout (relative to this executable):
  *
  *   darktablePortable.exe
- *   darktablePortable.ini        optional settings, see darktablePortable.ini
+ *   darktablePortable.ini        settings; made from App\darktablePortable.default.ini on first run
  *   App\darktable\bin\darktable.exe
  *   Data\config                  darktable --configdir (darktablerc, data.db, styles, lua, ...)
  *   Data\cache                   darktable --cachedir  (thumbnails, OpenCL kernels)
@@ -461,6 +461,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
     wchar_t old_ini[MAX_PATH];
     root_path(old_ini, L"DarktablePortable.ini");
     if(is_file(old_ini)) wcscpy(ini, old_ini);
+  }
+  /* First run: the zip ships only App\darktablePortable.default.ini, so that
+   * unpacking a new version over this folder can never overwrite the user's
+   * own darktablePortable.ini. Make that from the default when it's missing. */
+  if(!is_file(ini))
+  {
+    wchar_t default_ini[MAX_PATH];
+    root_path(default_ini, L"App\\darktablePortable.default.ini");
+    if(is_file(default_ini)) CopyFileW(default_ini, ini, TRUE);
   }
   root_path(exe, L"App\\darktable\\bin\\darktable.exe");
   root_path(configdir, L"Data\\config");
