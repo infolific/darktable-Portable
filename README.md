@@ -14,12 +14,14 @@ Each push builds `darktablePortable-<darktable version>.zip` on the [Actions pag
 - **Editor-only mode** (default): `--library :memory:`, so no photo paths are stored and photos can be on any drive. Edits are kept in `.xmp` sidecars next to each photo, and sidecar writing is forced on. `Library=portable` in `darktablePortable.ini` keeps a library instead.
 - **RAW lookup**: given a JPG, PNG or other non-RAW file (say from a photo manager), it opens the RAW file with the same name, from the same folder or the one above, matching names regardless of case (Cryptomator vaults are case-sensitive). With no RAW, it shows a popup and opens nothing. The extensions and an on/off switch are in the `.ini`.
 - **One darktable at a time**: a second launch hands its photos to the running darktable. It writes them to `Data\tmp\open-requests.txt`, where `darktable_portable.lua` (loaded with `--luacmd`) picks them up and opens them in the darkroom.
+- Makes `darktablePortable.ini` from `App\darktablePortable.default.ini` on first run and never replaces it, so a new zip unpacked over an old one can't overwrite settings. The zip has no `Data` folder and no `darktablePortable.ini`.
 - Empties `Data\tmp` before and after each run and clears stale database locks carried over from another PC.
 
 ## Helper scripts in the zip
 
 | Script | Does |
 | --- | --- |
+| `Update.cmd` | Drag a newer zip onto it: backs up settings to `Backups\<date>`, swaps the `App` folder, never touches `Data` or `darktablePortable.ini`, rolls back on failure. |
 | `ImportSettings.cmd` | Searches up to two folders for another darktable's settings, then copies the one you pick into `Data\config` (not its photo library). Backs up the current settings first. |
 | `AddToOpenWith.cmd` / `RemoveFromOpenWith.cmd` | Lists the launcher under Explorer's "Open with" for RAW, JPG, PNG and TIFF files. Current user only, never the default app. |
 
@@ -27,7 +29,7 @@ Each push builds `darktablePortable-<darktable version>.zip` on the [Actions pag
 
 | Path | What |
 | --- | --- |
-| `launcher/` | `darktablePortable.c`, its resources, `.ini`, and `build-msvc.cmd` |
+| `launcher/` | `darktablePortable.c`, its resources, `darktablePortable.default.ini`, and `build-msvc.cmd` |
 | `packaging/` | Files copied into the zip: `README.txt`, the helper scripts, `darktable_portable.lua` |
 | `scripts/package.ps1` | Downloads the official installer, checks its SHA-256 against GitHub's record, installs it silently into the package and zips it |
 | `scripts/*-tests.ps1`, `smoke-test.ps1` | Tests run by CI; the smoke test starts darktable and checks nothing is written outside the folder |
