@@ -64,11 +64,11 @@ function Check($name, $actual, $expected) {
 
 Check "JPG opens RAW in same folder"           (Opened @($a_jpg)) $a_raw
 Check "first run makes darktablePortable.ini from the default" ((Test-Path $ini) -and
-  ((Get-Content -Raw $ini) -eq (Get-Content -Raw $defaultIni)))
+  ((Get-Content -Raw $ini) -eq (Get-Content -Raw $defaultIni))) $true
 Set-Content $ini "[darktablePortable]`r`nExtraArgs=--my-own`r`n"
 Set-Content $defaultIni "[darktablePortable]`r`nExtraArgs=--from-default`r`n"
 $cmd = Opened @()
-Check "an existing darktablePortable.ini is never replaced" (($cmd -match "--my-own") -and ($cmd -notmatch "--from-default"))
+Check "an existing darktablePortable.ini is never replaced" (($cmd -match "--my-own") -and ($cmd -notmatch "--from-default")) $true
 Remove-Item $ini
 Copy-Item (Join-Path (Split-Path -Parent $PSScriptRoot) "launcher\darktablePortable.default.ini") $defaultIni
 Check "lowercase RAW extension is found"       (Opened @($b_jpg)) $b_raw
