@@ -81,7 +81,12 @@ To open a photo from your photo manager, set it to run:
 
 If the photo manager sends a JPG or PNG (an export or preview), the launcher
 opens the RAW file with the same name instead, for example IMG_0001.CR3. It
-looks in the same folder first, then in the parent folder. If there is no RAW
+looks in the same folder first, then in the parent folder. If no RAW file has
+exactly the same name, it tries the part of the name before the first dot, so
+a Pixel phone's PXL_20261222_153658357.RAW-01.COVER.jpg opens
+PXL_20261222_153658357.RAW-02.ORIGINAL.dng. (A name that is all digits before
+the first dot, such as 2024.05.01 Shoot 008.png, is only matched exactly.)
+If there is no RAW
 file, darktable doesn't start and a message says which file it was looking for. The list of RAW extensions and an on/off
 switch are in darktablePortable.ini.
 

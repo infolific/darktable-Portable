@@ -221,8 +221,13 @@ static int ext_rank(const wchar_t *raw_exts, const wchar_t *ext)
 /* Looks in dir for <stem>.<RAW extension>, comparing names without regard to
  * case. Reading the folder instead of testing for IMG.DNG, IMG.CR2 ... by name
  * matters on case-sensitive file systems such as Cryptomator vaults, where
- * IMG.DNG doesn't find IMG.dng. The earliest extension in the list wins. */
-static BOOL find_raw_in_dir(const wchar_t *dir, const wchar_t *stem, const wchar_t *raw_exts, wchar_t *out)
+ * IMG.DNG doesn't find IMG.dng. The earliest extension in the list wins.
+ * With prefix set, stem is a base name and any <stem>.<anything>.<RAW
+ * extension> matches too, for phones that name the two halves of one shot
+ * PXL_1.RAW-01.COVER.jpg and PXL_1.RAW-02.ORIGINAL.dng; among equal
+ * extensions the first name in alphabetical order wins. */
+static BOOL find_raw_in_dir(const wchar_t *dir, const wchar_t *stem, BOOL prefix, const wchar_t *raw_exts,
+                            wchar_t *out)
 {
   wchar_t pattern[MAX_PATH];
   if(!PathCombineW(pattern, dir, L"*")) return FALSE;
@@ -238,9 +243,11 @@ static BOOL find_raw_in_dir(const wchar_t *dir, const wchar_t *stem, const wchar
     if(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
     const wchar_t *name = fd.cFileName;
     const wchar_t *ext = PathFindExtensionW(name);
-    if((size_t)(ext - name) != stem_len || _wcsnicmp(name, stem, stem_len)) continue;
+    if(_wcsnicmp(name, stem, stem_len)) continue;
+    const size_t name_stem_len = (size_t)(ext - name);
+    if(name_stem_len != stem_len && !(prefix && name_stem_len > stem_len && name[stem_len] == L'.')) continue;
     const int rank = ext_rank(raw_exts, ext);
-    if(rank >= 0 && (best < 0 || rank < best))
+    if(rank >= 0 && (best < 0 || rank < best || (rank == best && _wcsicmp(name, best_name) < 0)))
     {
       best = rank;
       wcscpy(best_name, name);
@@ -304,15 +311,31 @@ static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wcha
   if(ext_rank(raw_exts, PathFindExtensionW(stem)) >= 0 && find_name_in_dir(dir, stem, out))
     return RAW_FOUND;
 
+  /* base name: the part before the first dot ("PXL_1" for PXL_1.RAW-01.COVER.jpg),
+   * tried only when the exact name finds nothing. Not when it is all digits,
+   * as in "2024.05.01 Shoot 008.png", which would find another shot's RAW. */
+  wchar_t base[MAX_PATH];
+  wcscpy(base, stem);
+  wchar_t *dot = wcschr(base, L'.');
+  BOOL has_base = dot && dot > base;
+  if(has_base)
+  {
+    *dot = 0;
+    has_base = wcsspn(base, L"0123456789") < wcslen(base);
+  }
+
   /* same folder first */
-  if(find_raw_in_dir(dir, stem, raw_exts, out)) return RAW_FOUND;
+  if(find_raw_in_dir(dir, stem, FALSE, raw_exts, out)) return RAW_FOUND;
+  if(has_base && find_raw_in_dir(dir, base, TRUE, raw_exts, out)) return RAW_FOUND;
 
   /* then the parent folder, unless the photo sits at the root of a drive */
   if(PathIsRootW(dir)) return RAW_MISSING;
   wchar_t parent[MAX_PATH];
   wcscpy(parent, dir);
   if(!PathRemoveFileSpecW(parent)) return RAW_MISSING;
-  return find_raw_in_dir(parent, stem, raw_exts, out) ? RAW_FOUND : RAW_MISSING;
+  if(find_raw_in_dir(parent, stem, FALSE, raw_exts, out)) return RAW_FOUND;
+  if(has_base && find_raw_in_dir(parent, base, TRUE, raw_exts, out)) return RAW_FOUND;
+  return RAW_MISSING;
 }
 
 /* With DARKTABLE_PORTABLE_DRYRUN set to a file path, the launcher writes the
