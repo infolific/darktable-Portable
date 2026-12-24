@@ -35,6 +35,11 @@ $h_png   = New-File "IMG_H.png";  $h_raw = New-File "IMG_H.dng"           # lowe
 $i_png   = New-File "2024.05.01 Shoot 007.png"; $i_raw = New-File "2024.05.01 Shoot 007.DNG"  # dots in the name
 $j_png   = New-File "IMG_J.DNG.png"; $j_raw = New-File "IMG_J.DNG"        # preview named after the RAW file
 $k_png   = New-File "Exports\IMG_K.PNG"; $k_raw = New-File "IMG_K.Dng"     # parent folder, mixed case
+$l_jpg   = New-File "PXL_20261222_153658357.RAW-01.COVER.jpg"; $l_raw = New-File "PXL_20261222_153658357.RAW-02.ORIGINAL.dng"  # Pixel 11 Pro
+$m_jpg   = New-File "Exports\PXL_20261222_160000001.RAW-01.COVER.jpg"; $m_raw = New-File "PXL_20261222_160000001.RAW-02.ORIGINAL.DNG"  # Pixel, parent
+$n_jpg   = New-File "IMG_N.edit.jpg"; $n_exact = New-File "IMG_N.edit.CR3"; $n_base = New-File "IMG_N.other.CR3"  # exact name wins
+$o_png   = New-File "2024.05.01 Shoot 008.png"                             # all-digit base: must not take Shoot 007's RAW
+$p_jpg   = New-File "PXL_P.RAW-01.COVER.jpg"; $p_raw = New-File "PXL_P.dng"  # base name with only the RAW extension
 
 $out = Join-Path $root "cmd.txt"
 $env:DARKTABLE_PORTABLE_DRYRUN = $out
@@ -81,6 +86,11 @@ Check "PNG opens lowercase .dng"                (Opened @($h_png)) $h_raw
 Check "dots in the file name"                   (Opened @($i_png)) $i_raw
 Check "IMG.DNG.png opens IMG.DNG"               (Opened @($j_png)) $j_raw
 Check "mixed-case PNG, RAW in parent folder"    (Opened @($k_png)) $k_raw
+Check "Pixel .RAW-01.COVER.jpg opens .RAW-02.ORIGINAL.dng" (Opened @($l_jpg)) $l_raw
+Check "Pixel cover in subfolder, RAW in parent"  (Opened @($m_jpg)) $m_raw
+Check "exact name wins over base name"           (Opened @($n_jpg)) $n_exact
+Check "all-digit base name is not used"          (Opened @($o_png)) "<no RAW, exit 2>"
+Check "base name alone matches PXL_P.dng"        (Opened @($p_jpg)) $p_raw
 
 # case-sensitive folder, like a Cryptomator vault: IMG.DNG must not be assumed to find IMG.dng
 $cs = Join-Path $root "CaseSensitive"
