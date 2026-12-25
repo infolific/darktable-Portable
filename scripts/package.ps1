@@ -101,6 +101,8 @@ Copy-Item (Join-Path $RepoRoot "packaging\RemoveFromOpenWith.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\OpenWith.ps1") (Join-Path $pkg "App")
 Copy-Item (Join-Path $RepoRoot "packaging\Update.cmd") $pkg
 Copy-Item (Join-Path $RepoRoot "packaging\Update.ps1") (Join-Path $pkg "App")
+Copy-Item (Join-Path $RepoRoot "packaging\darktable-mcp.cmd") $pkg
+Copy-Item (Join-Path $RepoRoot "packaging\mcp.json") $pkg
 @(
   "darktable $Version",
   "Installer: $($asset.browser_download_url)",

@@ -47,6 +47,9 @@ jobs:
           $t = Join-Path $env:RUNNER_TEMP "smoke"
           Expand-Archive -Path "${{ steps.pkg.outputs.zip }}" -DestinationPath $t
           ./scripts/smoke-test.ps1 -Package (Join-Path $t "darktablePortable")
+      - name: MCP server test (darktable 5.8 or later)
+        shell: pwsh
+        run: ./scripts/mcp-tests.ps1 -Package (Join-Path $env:RUNNER_TEMP "smoke\darktablePortable")
       - name: Update test (old install with settings -> this zip)
         shell: pwsh
         run: ./scripts/update-tests.ps1 -Zip "${{ steps.pkg.outputs.zip }}"
