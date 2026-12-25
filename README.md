@@ -24,6 +24,7 @@ Each push builds `darktablePortable-<darktable version>.zip` on the [Actions pag
 | `Update.cmd` | Drag a newer zip onto it: backs up settings to `Backups\<date>`, swaps the `App` folder, never touches `Data` or `darktablePortable.ini`, rolls back on failure. |
 | `ImportSettings.cmd` | Searches up to two folders for another darktable's settings, then copies the one you pick into `Data\config` (not its photo library). Backs up the current settings first. |
 | `AddToOpenWith.cmd` / `RemoveFromOpenWith.cmd` | Lists the launcher under Explorer's "Open with" for RAW, JPG, PNG and TIFF files. Current user only, never the default app. |
+| `darktable-mcp.cmd` / `mcp.json` | Starts darktable's MCP server (darktable 5.8 or later) for Claude, KoboldCpp or another MCP client, with its own settings and library in `Data\mcp` and the same HOME, XDG and TEMP redirections as the launcher. `mcp.json` names it without a drive letter, for KoboldCpp's `--mcpfile`. Options: `--read-only`, `--memory`. |
 
 ## Repository layout
 

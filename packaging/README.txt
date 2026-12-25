@@ -95,6 +95,43 @@ darktablePortable.ini.
 
 Only one copy of darktable can run from this folder at a time.
 
+Using darktable from an AI app (MCP, darktable 5.8 or later)
+-------------------------------------------------------------
+darktable-mcp.cmd starts darktable's MCP server, which lets an AI app such as
+Claude or KoboldCpp list darktable's modules, render previews, read edit
+histories and apply styles. It keeps its own settings and photo library in
+Data\mcp, separate from darktable's, so both can run at the same time. Only
+one AI app at a time can use it.
+
+KoboldCpp: start KoboldCpp with --mcpfile pointing at mcp.json in this folder
+(or pick mcp.json under "MCP JSON" in its launcher). mcp.json names
+darktable-mcp.cmd without a drive letter, so it keeps working when the drive
+letter changes. In KoboldAI Lite, open Settings, Tools and switch on
+"Enable Toolcalling" and "Include KoboldCpp MCP Bridge", in Instruct mode.
+Updating darktable Portable replaces mcp.json. To add other MCP servers, use
+a copy kept elsewhere, with the full path to darktable-mcp.cmd in "command".
+
+Claude Desktop: Settings, Developer, Edit Config, and add (with this folder's
+path, every backslash doubled), then restart Claude Desktop:
+
+  { "mcpServers": { "darktable": {
+      "command": "cmd",
+      "args": ["/c", "D:\\darktablePortable\\darktable-mcp.cmd"] } } }
+
+Claude Code:
+
+  claude mcp add darktable -s user -- cmd /c "D:\darktablePortable\darktable-mcp.cmd"
+
+Claude needs the full path, so change it if the drive letter changes.
+
+Options, added after darktable-mcp.cmd (in "args" for Claude Desktop):
+  --read-only   the AI can look but not change any photo or the library
+  --memory      throwaway library, and no .xmp files written next to photos
+
+Without --memory, edits the AI makes are saved like darktable's own: in the
+library in Data\mcp\config and in the .xmp file next to each photo. darktable
+must not have the same photo open at the same time.
+
 What is still written outside this folder
 -----------------------------------------
   - .xmp sidecar files next to your photos (your edits, see above)

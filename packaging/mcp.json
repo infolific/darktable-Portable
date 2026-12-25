@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "darktable": {
+      "command": "darktable-mcp.cmd",
+      "args": []
+    }
+  }
+}
