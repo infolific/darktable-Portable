@@ -26,6 +26,51 @@ Each push builds `darktablePortable-<darktable version>.zip` on the [Actions pag
 | `AddToOpenWith.cmd` / `RemoveFromOpenWith.cmd` | Lists the launcher under Explorer's "Open with" for RAW, JPG, PNG and TIFF files. Current user only, never the default app. |
 | `darktable-mcp.cmd` / `mcp.json` | Starts darktable's MCP server (darktable 5.8 or later) for Claude, KoboldCpp or another MCP client, with its own settings and library in `Data\mcp` and the same HOME, XDG and TEMP redirections as the launcher. `mcp.json` names it without a drive letter, for KoboldCpp's `--mcpfile`. Options: `--read-only`, `--memory`. |
 
+## Using darktable from an AI app (MCP)
+
+darktable 5.8 and later ship `darktable-mcp.exe`, an [MCP](https://modelcontextprotocol.io) server that lets an AI app list darktable's modules, render previews, read edit histories and apply styles. Start it through `darktable-mcp.cmd` in the package folder, not directly: the wrapper keeps the server's settings, library and cache in `Data\mcp`, and sets the same `HOME`, `XDG_*` and `TEMP` redirections as the launcher. Because `Data\mcp` is separate from `Data\config`, darktable and the AI app can run at the same time. Only one AI app at a time can use the server.
+
+The examples assume the package is at `D:\darktablePortable`.
+
+**KoboldCpp.** Start KoboldCpp with the bundled `mcp.json`, or pick that file under "MCP JSON" in KoboldCpp's launcher:
+
+```
+koboldcpp.exe --model your-model.gguf --mcpfile D:\darktablePortable\mcp.json
+```
+
+`mcp.json` names `darktable-mcp.cmd` without a drive letter, and KoboldCpp starts it from the folder that holds `mcp.json`, so this keeps working when the drive letter changes. In KoboldAI Lite, open Settings > Tools, switch on "Enable Toolcalling" and "Include KoboldCpp MCP Bridge", and use Instruct mode. Updating the package replaces `mcp.json`; to add other MCP servers, keep a copy elsewhere with the full path to `darktable-mcp.cmd` in `command`. The `render` tool returns a PNG preview, which only helps a model with vision; `image_stats` returns numbers that any model can use.
+
+**Claude Desktop.** Open Settings > Developer > Edit Config, add the server, and restart Claude Desktop. Claude Desktop can't start a `.cmd` file directly, so run it through `cmd /c`:
+
+```json
+{
+  "mcpServers": {
+    "darktable": {
+      "command": "cmd",
+      "args": ["/c", "D:\\darktablePortable\\darktable-mcp.cmd"]
+    }
+  }
+}
+```
+
+**Claude Code.**
+
+```
+claude mcp add darktable -s user -- cmd /c "D:\darktablePortable\darktable-mcp.cmd"
+```
+
+Check it with `claude mcp list`, or `/mcp` in a session. Claude needs the full path, so update it if the drive letter changes.
+
+**Options.** Add these after `darktable-mcp.cmd` (in `args` for Claude Desktop, at the end of the command for Claude Code):
+
+| Option | Does |
+| --- | --- |
+| `--read-only` | The AI can look but can't change any photo or the library. |
+| `--memory` | Throwaway library, and no `.xmp` files written next to photos. |
+| anything else | Passed on to darktable, for example `--library "D:\darktablePortable\Data\config\library.db"` to work on the launcher's library (`Library=portable`) while darktable is closed. |
+
+Without `--memory`, edits the AI makes are saved the way darktable saves its own: in the library in `Data\mcp\config` and in the `.xmp` file next to each photo. Don't have the same photo open in darktable at the same time.
+
 ## Repository layout
 
 | Path | What |
