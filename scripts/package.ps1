@@ -8,8 +8,7 @@
   leaves its normal registry entries on the build machine. (innoextract cannot
   unpack the Inno Setup 6.7 installers darktable now ships.)
 
-  The launcher (launcher\darktablePortable.exe) must already be built; see
-  launcher\Makefile.
+  The launchers (launcher\darktablePortable*.exe) must already be built with launcher\build-msvc.cmd.
 
 .PARAMETER Version
   darktable version, for example 5.6.0. Defaults to the latest GitHub release.
@@ -27,9 +26,12 @@ $ProgressPreference = "SilentlyContinue"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Work = Join-Path $RepoRoot "build"
 $Dist = Join-Path $RepoRoot "dist"
-$Launcher = Join-Path $RepoRoot "launcher\darktablePortable.exe"
+$Launchers = "darktablePortable.exe", "darktablePortable-ThisFile.exe", "darktablePortable-MatchingJPG.exe" |
+  ForEach-Object { Join-Path $RepoRoot "launcher\$_" }
 
-if (-not (Test-Path $Launcher)) { throw "Launcher not built: $Launcher (run make in launcher\)" }
+foreach ($l in $Launchers) {
+  if (-not (Test-Path $l)) { throw "Launcher not built: $l (run launcher\build-msvc.cmd)" }
+}
 
 $headers = @{ "User-Agent" = "darktable-portable-build" }
 if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
@@ -89,7 +91,7 @@ Get-ChildItem $appDir -Filter "unins*" | Remove-Item -Force
 $pkg = Join-Path $Work "darktablePortable"
 # no Data folder in the zip: the launcher creates it, and unpacking over an
 # existing install then has nothing to put there
-Copy-Item $Launcher $pkg
+Copy-Item $Launchers $pkg
 # only a default .ini: the launcher makes darktablePortable.ini from it on first run,
 # so unpacking a new version over an old one never overwrites the user's settings
 Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.default.ini") (Join-Path $pkg "App")
