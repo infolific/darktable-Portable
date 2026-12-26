@@ -1,18 +1,20 @@
 <#
 .SYNOPSIS
-  Adds darktable Portable's two entries to Windows' "Open with" list, or removes it.
+  Adds darktable Portable's three entries to Windows' "Open with" list, or removes it.
 
 .DESCRIPTION
   Writes only to your own part of the registry (HKEY_CURRENT_USER), needs no
   administrator rights, and never makes darktable Portable the default app for
   any file type: it only appears as a choice under "Open with".
 
-    darktable Portable              darktablePortable.exe: opens the matching
-                                    RAW file when given a JPG, PNG or TIFF
-    darktable Portable (this file)  darktablePortable-ThisFile.exe: opens
-                                    exactly the file you picked
+    darktable Portable                 darktablePortable.exe: opens the matching
+                                       RAW file when given a JPG, PNG or TIFF
+    darktable Portable (this file)     darktablePortable-ThisFile.exe: opens
+                                       exactly the file you picked
+    darktable Portable (matching JPG)  darktablePortable-MatchingJPG.exe: opens
+                                       the JPG with the same name
 
-  The registry stores the full path of both programs. If you move the
+  The registry stores the full path of these programs. If you move the
   folder or the drive gets a different letter, run AddToOpenWith.cmd again.
 
   Start it with AddToOpenWith.cmd or RemoveFromOpenWith.cmd in the
@@ -29,8 +31,9 @@ $ErrorActionPreference = "Stop"
 $PortableRoot = Split-Path -Parent $PSScriptRoot
 $classes = "HKCU:\Software\Classes"
 $apps = @(
-  @{ Exe = "darktablePortable.exe";          Name = "darktable Portable" },
-  @{ Exe = "darktablePortable-ThisFile.exe"; Name = "darktable Portable (this file)" }
+  @{ Exe = "darktablePortable.exe";             Name = "darktable Portable" },
+  @{ Exe = "darktablePortable-ThisFile.exe";    Name = "darktable Portable (this file)" },
+  @{ Exe = "darktablePortable-MatchingJPG.exe"; Name = "darktable Portable (matching JPG)" }
 )
 
 # RAW types from darktablePortable.ini (so the list stays in step with the
@@ -98,7 +101,8 @@ Write-Host "darktable Portable is now in the Open with list for:"
 Write-Host ("  " + ($exts -join " "))
 Write-Host ""
 Write-Host "Right-click a photo, choose Open with, and pick:"
-Write-Host "  darktable Portable              to open the matching RAW file"
-Write-Host "  darktable Portable (this file)  to open exactly that file, such as a JPG"
+Write-Host "  darktable Portable                 to open the matching RAW file"
+Write-Host "  darktable Portable (this file)     to open exactly that file"
+Write-Host "  darktable Portable (matching JPG)  to open the matching JPG"
 Write-Host "Your default apps were not changed. If you move this folder, run AddToOpenWith.cmd again."
 exit 0

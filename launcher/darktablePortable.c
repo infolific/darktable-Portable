@@ -21,10 +21,15 @@
  * If there is none, darktable is not started. The RAW extensions come from
  * RawExtensions in darktablePortable.ini.
  *
- * The same source also builds darktablePortable-ThisFile.exe, with
- * OPEN_THIS_FILE defined: a second entry for "Open with" that never looks for
- * a RAW file and opens exactly what it is given. Everything else, including
- * the settings and the one-darktable-at-a-time hand-off, is shared.
+ * The same source also builds two more programs for "Open with":
+ *   darktablePortable-ThisFile.exe     (OPEN_THIS_FILE defined) opens exactly
+ *                                      what it is given
+ *   darktablePortable-MatchingJPG.exe  (OPEN_MATCHING_JPG defined) looks for
+ *                                      the JPG with the same name instead of
+ *                                      the RAW, also in the folders directly
+ *                                      inside the photo's folder
+ * Everything else, including the settings and the one-darktable-at-a-time
+ * hand-off, is shared.
  *
  * Windows 10 or later.
  */
@@ -169,6 +174,15 @@ static HANDLE instance_mutex(BOOL *already_running)
   return m;
 }
 
+#ifdef OPEN_MATCHING_JPG
+#define WANTED L"JPG"
+#define WHERE L"in the same folder, in the folders inside it and in the folder above it"
+#else
+#define WANTED L"RAW"
+#define WHERE L"in the same folder and in the folder above it"
+#endif
+
+#define JPG_EXTS L".JPG .JPEG"
 #define DEFAULT_RAW_EXTS L".ARW .CR2 .CR3 .NEF .ORF .RAF .DNG .SRW .RW2"
 
 static BOOL is_file(const wchar_t *path)
@@ -205,7 +219,7 @@ static BOOL ext_matches(const wchar_t *ext, void *ctx)
   return !_wcsicmp(ext, (const wchar_t *)ctx);
 }
 
-/* position of ext in the RAW extension list (case-insensitive), or -1 */
+/* position of ext in the extension list (case-insensitive), or -1 */
 typedef struct { const wchar_t *ext; int index, found; } ext_rank_t;
 
 static BOOL rank_step(const wchar_t *ext, void *ctx)
@@ -216,23 +230,23 @@ static BOOL rank_step(const wchar_t *ext, void *ctx)
   return FALSE;
 }
 
-static int ext_rank(const wchar_t *raw_exts, const wchar_t *ext)
+static int ext_rank(const wchar_t *exts, const wchar_t *ext)
 {
   ext_rank_t r = { ext, 0, -1 };
-  if(*ext) for_each_ext(raw_exts, rank_step, &r);
+  if(*ext) for_each_ext(exts, rank_step, &r);
   return r.found;
 }
 
-/* Looks in dir for <stem>.<RAW extension>, comparing names without regard to
+/* Looks in dir for <stem>.<one of exts>, comparing names without regard to
  * case. Reading the folder instead of testing for IMG.DNG, IMG.CR2 ... by name
  * matters on case-sensitive file systems such as Cryptomator vaults, where
  * IMG.DNG doesn't find IMG.dng. The earliest extension in the list wins.
- * With prefix set, stem is a base name and any <stem>.<anything>.<RAW
- * extension> matches too, for phones that name the two halves of one shot
+ * With prefix set, stem is a base name and any <stem>.<anything>.<one
+ * of exts> matches too, for phones that name the two halves of one shot
  * PXL_1.RAW-01.COVER.jpg and PXL_1.RAW-02.ORIGINAL.dng; among equal
  * extensions the first name in alphabetical order wins. */
-static BOOL find_raw_in_dir(const wchar_t *dir, const wchar_t *stem, BOOL prefix, const wchar_t *raw_exts,
-                            wchar_t *out)
+static BOOL find_match_in_dir(const wchar_t *dir, const wchar_t *stem, BOOL prefix, const wchar_t *exts,
+                              wchar_t *out)
 {
   wchar_t pattern[MAX_PATH];
   if(!PathCombineW(pattern, dir, L"*")) return FALSE;
@@ -251,7 +265,7 @@ static BOOL find_raw_in_dir(const wchar_t *dir, const wchar_t *stem, BOOL prefix
     if(_wcsnicmp(name, stem, stem_len)) continue;
     const size_t name_stem_len = (size_t)(ext - name);
     if(name_stem_len != stem_len && !(prefix && name_stem_len > stem_len && name[stem_len] == L'.')) continue;
-    const int rank = ext_rank(raw_exts, ext);
+    const int rank = ext_rank(exts, ext);
     if(rank >= 0 && (best < 0 || rank < best || (rank == best && _wcsicmp(name, best_name) < 0)))
     {
       best = rank;
@@ -284,27 +298,72 @@ static BOOL find_name_in_dir(const wchar_t *dir, const wchar_t *name, wchar_t *o
   return found;
 }
 
+/* The names to look for, taken from the selected file. */
+typedef struct
+{
+  const wchar_t *stem; /* its name without the extension */
+  const wchar_t *base; /* the part before the first dot, or NULL when not used */
+  const wchar_t *full; /* its whole name, for "IMG_1.DNG.jpg" made from "IMG_1.DNG", or NULL */
+} names_t;
+
+static BOOL search_dir(const wchar_t *dir, const names_t *names, const wchar_t *exts, wchar_t *out)
+{
+  if(find_match_in_dir(dir, names->stem, FALSE, exts, out)) return TRUE;
+  if(names->full && find_match_in_dir(dir, names->full, FALSE, exts, out)) return TRUE;
+  return names->base && find_match_in_dir(dir, names->base, TRUE, exts, out);
+}
+
+#ifdef OPEN_MATCHING_JPG
+/* searches the folders directly inside dir; when several hold a match, the
+ * first folder in alphabetical order wins */
+static BOOL search_subfolders(const wchar_t *dir, const names_t *names, const wchar_t *exts, wchar_t *out)
+{
+  wchar_t pattern[MAX_PATH];
+  if(!PathCombineW(pattern, dir, L"*")) return FALSE;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL,
+                              FIND_FIRST_EX_LARGE_FETCH);
+  if(h == INVALID_HANDLE_VALUE) return FALSE;
+  wchar_t best_name[MAX_PATH] = { 0 };
+  do
+  {
+    if(!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+       || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+    if(!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+    if(best_name[0] && _wcsicmp(fd.cFileName, best_name) >= 0) continue;
+    wchar_t sub[MAX_PATH], found[MAX_PATH];
+    if(!PathCombineW(sub, dir, fd.cFileName) || !search_dir(sub, names, exts, found)) continue;
+    wcscpy(best_name, fd.cFileName);
+    wcscpy(out, found);
+  } while(FindNextFileW(h, &fd));
+  FindClose(h);
+  return best_name[0] != 0;
+}
+#endif
+
 typedef enum
 {
-  RAW_NOT_APPLICABLE, /* not an existing file, or already a RAW file: pass it on */
-  RAW_FOUND,          /* out holds the RAW file to open instead */
-  RAW_MISSING         /* a non-RAW file with no RAW next to it */
-} raw_result_t;
+  MATCH_NOT_NEEDED, /* not an existing file, or already of the wanted type: pass it on */
+  MATCH_FOUND,      /* out holds the file to open instead */
+  MATCH_MISSING     /* a file of another type with no match near it */
+} match_result_t;
 
-/* If input is an existing non-RAW file, look for a RAW file with the same
- * name in its folder, then in the parent folder (out: MAX_PATH). */
-static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wchar_t *out)
+/* If input is an existing file without one of the extensions in exts, look for
+ * a file with the same name that has one: in its folder, then (matching JPG
+ * only) in the folders directly inside that, then in the parent folder
+ * (out: MAX_PATH). */
+static match_result_t find_match(const wchar_t *input, const wchar_t *exts, wchar_t *out)
 {
   wchar_t full[MAX_PATH];
   DWORD n = GetFullPathNameW(input, MAX_PATH, full, NULL);
-  if(n == 0 || n >= MAX_PATH || !is_file(full)) return RAW_NOT_APPLICABLE;
-  /* some programs pass 8.3 short names (IMG_12~1.PNG); the RAW has the long name */
+  if(n == 0 || n >= MAX_PATH || !is_file(full)) return MATCH_NOT_NEEDED;
+  /* some programs pass 8.3 short names (IMG_12~1.PNG); the match has the long name */
   wchar_t longname[MAX_PATH];
   n = GetLongPathNameW(full, longname, MAX_PATH);
   if(n > 0 && n < MAX_PATH) wcscpy(full, longname);
 
   const wchar_t *ext = PathFindExtensionW(full);
-  if(*ext && for_each_ext(raw_exts, ext_matches, (void *)ext)) return RAW_NOT_APPLICABLE;
+  if(*ext && for_each_ext(exts, ext_matches, (void *)ext)) return MATCH_NOT_NEEDED;
 
   wchar_t stem[MAX_PATH], dir[MAX_PATH];
   wcscpy(stem, PathFindFileNameW(full));
@@ -313,12 +372,12 @@ static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wcha
   PathRemoveFileSpecW(dir);
 
   /* "IMG_1.DNG.png": a preview named after the whole RAW file name */
-  if(ext_rank(raw_exts, PathFindExtensionW(stem)) >= 0 && find_name_in_dir(dir, stem, out))
-    return RAW_FOUND;
+  if(ext_rank(exts, PathFindExtensionW(stem)) >= 0 && find_name_in_dir(dir, stem, out))
+    return MATCH_FOUND;
 
   /* base name: the part before the first dot ("PXL_1" for PXL_1.RAW-01.COVER.jpg),
    * tried only when the exact name finds nothing. Not when it is all digits,
-   * as in "2024.05.01 Shoot 008.png", which would find another shot's RAW. */
+   * as in "2024.05.01 Shoot 008.png", which would find another shot's file. */
   wchar_t base[MAX_PATH];
   wcscpy(base, stem);
   wchar_t *dot = wcschr(base, L'.');
@@ -329,18 +388,24 @@ static raw_result_t find_raw(const wchar_t *input, const wchar_t *raw_exts, wcha
     has_base = wcsspn(base, L"0123456789") < wcslen(base);
   }
 
+  names_t names = { stem, has_base ? base : NULL, NULL };
+#ifdef OPEN_MATCHING_JPG
+  names.full = PathFindFileNameW(full);
+#endif
+
   /* same folder first */
-  if(find_raw_in_dir(dir, stem, FALSE, raw_exts, out)) return RAW_FOUND;
-  if(has_base && find_raw_in_dir(dir, base, TRUE, raw_exts, out)) return RAW_FOUND;
+  if(search_dir(dir, &names, exts, out)) return MATCH_FOUND;
+#ifdef OPEN_MATCHING_JPG
+  /* JPGs are often exported to a folder inside the one with the RAW files */
+  if(search_subfolders(dir, &names, exts, out)) return MATCH_FOUND;
+#endif
 
   /* then the parent folder, unless the photo sits at the root of a drive */
-  if(PathIsRootW(dir)) return RAW_MISSING;
+  if(PathIsRootW(dir)) return MATCH_MISSING;
   wchar_t parent[MAX_PATH];
   wcscpy(parent, dir);
-  if(!PathRemoveFileSpecW(parent)) return RAW_MISSING;
-  if(find_raw_in_dir(parent, stem, FALSE, raw_exts, out)) return RAW_FOUND;
-  if(has_base && find_raw_in_dir(parent, base, TRUE, raw_exts, out)) return RAW_FOUND;
-  return RAW_MISSING;
+  if(!PathRemoveFileSpecW(parent)) return MATCH_MISSING;
+  return search_dir(parent, &names, exts, out) ? MATCH_FOUND : MATCH_MISSING;
 }
 
 /* With DARKTABLE_PORTABLE_DRYRUN set to a file path, the launcher writes the
@@ -528,23 +593,30 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   wchar_t library[64], extra[2048];
   GetPrivateProfileStringW(INI_SECTION, L"Library", L"memory", library, 64, ini);
   GetPrivateProfileStringW(INI_SECTION, L"ExtraArgs", L"", extra, 2048, ini);
-  wchar_t raw_exts[1024];
-  GetPrivateProfileStringW(INI_SECTION, L"RawExtensions", DEFAULT_RAW_EXTS, raw_exts, 1024, ini);
-#ifdef OPEN_THIS_FILE
-  const BOOL open_raw = FALSE;
+  wchar_t exts[1024];
+#ifdef OPEN_MATCHING_JPG
+  wcscpy(exts, JPG_EXTS);
+#else
+  GetPrivateProfileStringW(INI_SECTION, L"RawExtensions", DEFAULT_RAW_EXTS, exts, 1024, ini);
+#endif
+#if defined(OPEN_THIS_FILE)
+  const BOOL look_up = FALSE;
+#elif defined(OPEN_MATCHING_JPG)
+  const BOOL look_up = TRUE;
 #else
   wchar_t find_raw_setting[16];
   GetPrivateProfileStringW(INI_SECTION, L"OpenRaw", L"yes", find_raw_setting, 16, ini);
-  const BOOL open_raw = _wcsicmp(find_raw_setting, L"no") && _wcsicmp(find_raw_setting, L"0")
+  const BOOL look_up = _wcsicmp(find_raw_setting, L"no") && _wcsicmp(find_raw_setting, L"0")
                         && _wcsicmp(find_raw_setting, L"false");
 #endif
   const BOOL keep_library = !_wcsicmp(library, L"portable");
 
   /* The arguments. When they are all files or folders (what a photo manager
-   * sends), each JPG/PNG/... is swapped for the RAW file with the same name.
-   * One without a RAW is left out rather than opened: editing it would only
-   * leave a stray .xmp next to what is most likely the wrong file. Arguments
-   * with darktable options are passed on untouched. */
+   * sends), each JPG/PNG/... is swapped for the RAW file with the same name
+   * (or each RAW/PNG/... for the JPG). One without a match is left out rather
+   * than opened: editing it would only leave a stray .xmp next to what is most
+   * likely the wrong file. Arguments with darktable options are passed on
+   * untouched. */
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if(!argv) argc = 0;
@@ -562,8 +634,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
     {
       wchar_t *path = HeapAlloc(GetProcessHeap(), 0, MAX_PATH * sizeof(wchar_t));
       if(!path) continue;
-      raw_result_t r = open_raw ? find_raw(argv[i], raw_exts, path) : RAW_NOT_APPLICABLE;
-      if(r == RAW_MISSING)
+      match_result_t r = look_up ? find_match(argv[i], exts, path) : MATCH_NOT_NEEDED;
+      if(r == MATCH_MISSING)
       {
         wb_add(&missing, L"\n");
         wb_add(&missing, argv[i]);
@@ -571,7 +643,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
         HeapFree(GetProcessHeap(), 0, path);
         continue;
       }
-      if(r == RAW_NOT_APPLICABLE)
+      if(r == MATCH_NOT_NEEDED)
       {
         DWORD fl = GetFullPathNameW(argv[i], MAX_PATH, path, NULL);
         if(fl == 0 || fl >= MAX_PATH) wcsncpy(path, argv[i], MAX_PATH - 1), path[MAX_PATH - 1] = 0;
@@ -583,16 +655,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   if(nmissing)
   {
     wbuf_t msg = { 0 };
-    wb_add(&msg, nmissing == 1 ? L"No RAW file was found for:" : L"No RAW files were found for:");
+    wb_add(&msg, nmissing == 1 ? L"No " WANTED L" file was found for:"
+                                : L"No " WANTED L" files were found for:");
     wb_add(&msg, missing.s);
     wb_add(&msg, L"\n\ndarktable Portable looked for a file with the same name and one of these "
-                 L"extensions, in the same folder and in the folder above it:\n");
-    wb_add(&msg, raw_exts);
+                 L"extensions, " WHERE L":\n");
+    wb_add(&msg, exts);
     wb_add(&msg, nfiles ? L"\n\nThe other files will be opened." : L"\n\nNothing was opened.");
     if(nfiles == 0)
     {
       wbuf_t dr = { 0 };
-      wb_add(&dr, L"NO_RAW");
+      wb_add(&dr, L"NO_" WANTED);
       wb_add(&dr, missing.s);
       if(dry_run(dr.s)) return 2;
     }

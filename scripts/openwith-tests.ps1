@@ -17,6 +17,7 @@ $script = Join-Path $pkg "App\OpenWith.ps1"
 $entries = [ordered]@{
   "darktablePortable.exe"          = "darktable Portable"
   "darktablePortable-ThisFile.exe" = "darktable Portable (this file)"
+  "darktablePortable-MatchingJPG.exe" = "darktable Portable (matching JPG)"
 }
 foreach ($name in $entries.Keys) { Set-Content (Join-Path $pkg $name) "stand-in" }
 

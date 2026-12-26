@@ -3,8 +3,8 @@
   Tests the launcher's command line, including the RAW lookup, without
   starting darktable (uses the launcher's DARKTABLE_PORTABLE_DRYRUN hook).
 .PARAMETER Launcher
-  Path to darktablePortable.exe. darktablePortable-ThisFile.exe must be in the
-  same folder.
+  Path to darktablePortable.exe. darktablePortable-ThisFile.exe and
+  darktablePortable-MatchingJPG.exe must be in the same folder.
 #>
 param([Parameter(Mandatory = $true)][string]$Launcher)
 
@@ -19,9 +19,11 @@ $photos = Join-Path $root "My Photos"
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App\darktable\bin"), (Join-Path $photos "Exports") | Out-Null
 Copy-Item $Launcher (Join-Path $pkg "darktablePortable.exe")
 Copy-Item (Join-Path (Split-Path -Parent $Launcher) "darktablePortable-ThisFile.exe") $pkg
+Copy-Item (Join-Path (Split-Path -Parent $Launcher) "darktablePortable-MatchingJPG.exe") $pkg
 Set-Content (Join-Path $pkg "App\darktable\bin\darktable.exe") "stand-in"
 $exe = Join-Path $pkg "darktablePortable.exe"
 $thisFileExe = Join-Path $pkg "darktablePortable-ThisFile.exe"
+$jpgExe = Join-Path $pkg "darktablePortable-MatchingJPG.exe"
 $ini = Join-Path $pkg "darktablePortable.ini"
 $defaultIni = Join-Path $pkg "App\darktablePortable.default.ini"
 Copy-Item (Join-Path (Split-Path -Parent $PSScriptRoot) "launcher\darktablePortable.default.ini") $defaultIni
@@ -57,6 +59,7 @@ function Opened([string[]]$launchArgs, [string]$program = $exe) {
     $p = Start-Process -FilePath $program -Wait -PassThru
   }
   $cmd = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { "" }
+  if ($cmd -like "NO_JPG*") { return "<no JPG, exit $($p.ExitCode)>" }
   if ($cmd -like "NO_RAW*") { return "<no RAW, exit $($p.ExitCode)>" }
   if ($p.ExitCode -ne 0) { return "<exit $($p.ExitCode)>" }
   if ($launchArgs.Count -ne 1) { return $cmd }
@@ -145,6 +148,28 @@ $lines = (Opened @($c_jpg, $a_jpg) $thisFileExe) -split "`n"
 Remove-Item Env:DARKTABLE_PORTABLE_TEST_RUNNING
 Check "this file: JPGs are handed to the running darktable" ($lines -join "|") "HANDOFF|$c_jpg|$a_jpg"
 Check "this file: name shown by Windows" (Get-Item $thisFileExe).VersionInfo.FileDescription "darktable Portable (this file)"
+
+# darktablePortable-MatchingJPG.exe: the reverse lookup. OpenRaw=no must not switch it off.
+"[darktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode $ini
+New-Item -ItemType Directory -Force -Path (Join-Path $photos "RAW"), (Join-Path $photos "Web") | Out-Null
+$q_raw = New-File "IMG_Q.CR3"; $q_jpeg = New-File "IMG_Q.jpeg"
+$r_raw = New-File "RAW\IMG_R.NEF"; $r_jpg = New-File "IMG_R.JPG"
+$s_raw = New-File "IMG_S.DNG"; $s_jpg = New-File "IMG_S.DNG.jpg"
+$t_raw = New-File "IMG_T.DNG"; $t_web = New-File "Web\IMG_T.jpg"; $t_exp = New-File "Exports\IMG_T.jpg"
+Check "matching JPG: RAW opens JPG in same folder"     (Opened @($a_raw) $jpgExe) $a_jpg
+Check "matching JPG: .jpeg is found"                   (Opened @($q_raw) $jpgExe) $q_jpeg
+Check "matching JPG: JPG in a folder inside"           (Opened @($c_raw) $jpgExe) $c_jpg
+Check "matching JPG: first inside folder by name wins" (Opened @($t_raw) $jpgExe) $t_exp
+Check "matching JPG: JPG in parent folder"             (Opened @($r_raw) $jpgExe) $r_jpg
+Check "matching JPG: Pixel ORIGINAL.dng opens COVER.jpg" (Opened @($l_raw) $jpgExe) $l_jpg
+Check "matching JPG: IMG.DNG opens IMG.DNG.jpg"        (Opened @($s_raw) $jpgExe) $s_jpg
+Check "matching JPG: a JPG is opened as it is"         (Opened @($b_jpg) $jpgExe) $b_jpg
+Check "matching JPG: none found, darktable not started" (Opened @($e_raw) $jpgExe) "<no JPG, exit 2>"
+$env:DARKTABLE_PORTABLE_TEST_RUNNING = "1"
+$lines = (Opened @($c_raw, $a_raw) $jpgExe) -split "`n"
+Remove-Item Env:DARKTABLE_PORTABLE_TEST_RUNNING
+Check "matching JPG: JPGs are handed to the running darktable" ($lines -join "|") "HANDOFF|$c_jpg|$a_jpg"
+Check "matching JPG: name shown by Windows" (Get-Item $jpgExe).VersionInfo.FileDescription "darktable Portable (matching JPG)"
 
 "[darktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode $ini
 Check "OpenRaw=no keeps the JPG"               (Opened @($a_jpg)) $a_jpg

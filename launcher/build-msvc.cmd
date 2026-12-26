@@ -1,6 +1,6 @@
 @echo off
-rem Builds darktablePortable.exe and darktablePortable-ThisFile.exe (the same
-rem launcher without the RAW lookup) with Microsoft Visual C++.
+rem Builds darktablePortable.exe, darktablePortable-ThisFile.exe and
+rem darktablePortable-MatchingJPG.exe with Microsoft Visual C++.
 rem Needs Visual Studio or its Build Tools with the C++ workload.
 setlocal
 cd /d "%~dp0"
@@ -17,6 +17,7 @@ cd /d "%~dp0"
 :build
 call :compile darktablePortable || exit /b 1
 call :compile darktablePortable-ThisFile /DOPEN_THIS_FILE || exit /b 1
+call :compile darktablePortable-MatchingJPG /DOPEN_MATCHING_JPG || exit /b 1
 exit /b 0
 
 rem %1 = name of the .exe, %2 = extra define (optional)

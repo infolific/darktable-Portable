@@ -8,8 +8,7 @@
   leaves its normal registry entries on the build machine. (innoextract cannot
   unpack the Inno Setup 6.7 installers darktable now ships.)
 
-  The launchers (launcher\darktablePortable.exe and darktablePortable-ThisFile.exe)
-  must already be built with launcher\build-msvc.cmd.
+  The launchers (launcher\darktablePortable*.exe) must already be built with launcher\build-msvc.cmd.
 
 .PARAMETER Version
   darktable version, for example 5.6.0. Defaults to the latest GitHub release.
@@ -27,7 +26,8 @@ $ProgressPreference = "SilentlyContinue"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Work = Join-Path $RepoRoot "build"
 $Dist = Join-Path $RepoRoot "dist"
-$Launchers = "darktablePortable.exe", "darktablePortable-ThisFile.exe" | ForEach-Object { Join-Path $RepoRoot "launcher\$_" }
+$Launchers = "darktablePortable.exe", "darktablePortable-ThisFile.exe", "darktablePortable-MatchingJPG.exe" |
+  ForEach-Object { Join-Path $RepoRoot "launcher\$_" }
 
 foreach ($l in $Launchers) {
   if (-not (Test-Path $l)) { throw "Launcher not built: $l (run launcher\build-msvc.cmd)" }
