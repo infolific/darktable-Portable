@@ -1,5 +1,13 @@
 #include <winver.h>
 
+#ifdef OPEN_THIS_FILE
+#define DESCRIPTION "darktable Portable (this file)"
+#define EXE_NAME "darktablePortable-ThisFile.exe"
+#else
+#define DESCRIPTION "darktable Portable launcher"
+#define EXE_NAME "darktablePortable.exe"
+#endif
+
 1 ICON "darktable.ico"
 1 24 "darktablePortable.manifest"
 
@@ -13,11 +21,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "darktable Portable launcher"
+      VALUE "FileDescription", DESCRIPTION
       VALUE "ProductName", "darktable Portable"
       VALUE "FileVersion", "1.0.0"
       VALUE "ProductVersion", "1.0.0"
-      VALUE "OriginalFilename", "darktablePortable.exe"
+      VALUE "OriginalFilename", EXE_NAME
     END
   END
   BLOCK "VarFileInfo"

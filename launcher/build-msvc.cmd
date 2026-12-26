@@ -1,5 +1,6 @@
 @echo off
-rem Builds darktablePortable.exe with Microsoft Visual C++.
+rem Builds darktablePortable.exe and darktablePortable-ThisFile.exe (the same
+rem launcher without the RAW lookup) with Microsoft Visual C++.
 rem Needs Visual Studio or its Build Tools with the C++ workload.
 setlocal
 cd /d "%~dp0"
@@ -14,13 +15,19 @@ call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0"
 
 :build
-rc /nologo /fo darktablePortable.res darktablePortable.rc || exit /b 1
-cl /nologo /O2 /W4 /MT /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS ^
-   darktablePortable.c darktablePortable.res ^
-   /Fe:darktablePortable.exe ^
+call :compile darktablePortable || exit /b 1
+call :compile darktablePortable-ThisFile /DOPEN_THIS_FILE || exit /b 1
+exit /b 0
+
+rem %1 = name of the .exe, %2 = extra define (optional)
+:compile
+rc /nologo %2 /fo %1.res darktablePortable.rc || exit /b 1
+cl /nologo %2 /O2 /W4 /MT /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS ^
+   darktablePortable.c %1.res ^
+   /Fo:%1.obj /Fe:%1.exe ^
    /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /DYNAMICBASE /NXCOMPAT /guard:cf ^
    shlwapi.lib shell32.lib user32.lib kernel32.lib || exit /b 1
-del /q darktablePortable.obj darktablePortable.res 2>nul
+del /q %1.obj %1.res 2>nul
 exit /b 0
 
 :novs

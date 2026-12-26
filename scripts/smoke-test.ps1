@@ -55,9 +55,9 @@ if (Test-Path $dataDb) {
   if (-not $env:RUNNER_TEMP) { $png = Join-Path ([IO.Path]::GetTempPath()) "handoff-test.png" }
   $bmp = New-Object System.Drawing.Bitmap 64, 48
   $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-  # no RAW for a generated PNG, so let the PNG itself through for this test
-  "[darktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode (Join-Path $Package "darktablePortable.ini")
-  $second = Start-Process -FilePath $launcher -ArgumentList ('"' + $png + '"') -PassThru
+  # there is no RAW for a generated PNG, so send it with the launcher that opens
+  # the file itself; this also checks that both share one running darktable
+  $second = Start-Process -FilePath (Join-Path $Package "darktablePortable-ThisFile.exe") -ArgumentList ('"' + $png + '"') -PassThru
   if (-not $second.WaitForExit(30000)) { $failures += "second launch did not return" }
   elseif ($second.ExitCode -ne 0) { $failures += "second launch exited with $($second.ExitCode)" }
   $inbox = Join-Path $Package "Data\tmp\open-requests.txt"

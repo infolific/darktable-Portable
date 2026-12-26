@@ -22,12 +22,20 @@ To move or back up darktable Portable, copy the whole folder.
 
 Adding darktable Portable to "Open with" (optional)
 --------------------------------------------------
-Double-click AddToOpenWith.cmd. darktable Portable then shows up when you
-right-click a photo (RAW, JPG, PNG or TIFF) and choose "Open with". It doesn't
-become the default app for anything, and it only writes to your own user
-settings (no administrator rights needed). Run it again if you move this
-folder or the drive gets a different letter. RemoveFromOpenWith.cmd takes it
-out again; run that before deleting this folder.
+Double-click AddToOpenWith.cmd. Two entries then show up when you right-click a
+photo (RAW, JPG, PNG or TIFF) and choose "Open with":
+
+  darktable Portable              given a JPG, PNG or TIFF, opens the RAW file
+                                  with the same name (see Editor-only mode)
+  darktable Portable (this file)  opens exactly the file you picked
+
+They don't become the default app for anything, and the script only writes to
+your own user settings (no administrator rights needed). Run it again if you
+move this folder or the drive gets a different letter. RemoveFromOpenWith.cmd
+takes both out again; run that before deleting this folder.
+
+If you added darktable Portable to "Open with" before the second entry
+existed, run AddToOpenWith.cmd once more after updating.
 
 Updating to a new version
 -------------------------
@@ -89,6 +97,10 @@ the first dot, such as 2024.05.01 Shoot 008.png, is only matched exactly.)
 If there is no RAW
 file, darktable doesn't start and a message says which file it was looking for. The list of RAW extensions and an on/off
 switch are in darktablePortable.ini.
+
+To open the JPG or PNG itself, run darktablePortable-ThisFile.exe instead. It
+never looks for a RAW file and otherwise works the same, with the same
+settings. If darktable is already running, either program opens the photo there.
 
 To use darktable's own photo library instead, set Library=portable in
 darktablePortable.ini.

@@ -32,6 +32,7 @@ Set-Content (Join-Path $root "Data\cache\thumb.jpg") "x"
 Set-Content (Join-Path $root "darktablePortable.ini") "[darktablePortable]`r`nOpenRaw=no`r`n"
 Set-Content (Join-Path $root "App\darktable\left-over-from-old-version.dll") "x"
 Set-Content (Join-Path $root "App\darktable-version.txt") "darktable 5.6.1"
+Remove-Item (Join-Path $root "darktablePortable-ThisFile.exe")   # older versions had only one launcher
 
 # a zip that isn't a darktable Portable package is refused
 $bad = Join-Path $base "not-a-package.zip"
@@ -56,7 +57,8 @@ Check "darktablePortable.ini kept" ((Get-Content -Raw (Join-Path $root "darktabl
 Check "App replaced (old leftover gone)" (-not (Test-Path (Join-Path $root "App\darktable\left-over-from-old-version.dll")))
 Check "new darktable in place" (Test-Path (Join-Path $root "App\darktable\bin\darktable.exe"))
 Check "version file is the new one" ((Get-Content (Join-Path $root "App\darktable-version.txt") -TotalCount 1) -ne "darktable 5.6.1")
-Check "launcher and helpers in place" ((Test-Path (Join-Path $root "darktablePortable.exe")) -and (Test-Path (Join-Path $root "Update.cmd")))
+Check "launcher and helpers in place" ((Test-Path (Join-Path $root "darktablePortable.exe")) -and
+  (Test-Path (Join-Path $root "darktablePortable-ThisFile.exe")) -and (Test-Path (Join-Path $root "Update.cmd")))
 $backups = @(Get-ChildItem (Join-Path $root "Backups") -Directory)
 Check "settings backed up" ($backups | Where-Object {
   (Test-Path (Join-Path $_.FullName "Data\config\darktablerc")) -and (Test-Path (Join-Path $_.FullName "darktablePortable.ini")) })

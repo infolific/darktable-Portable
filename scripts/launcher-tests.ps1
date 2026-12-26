@@ -3,7 +3,8 @@
   Tests the launcher's command line, including the RAW lookup, without
   starting darktable (uses the launcher's DARKTABLE_PORTABLE_DRYRUN hook).
 .PARAMETER Launcher
-  Path to darktablePortable.exe.
+  Path to darktablePortable.exe. darktablePortable-ThisFile.exe must be in the
+  same folder.
 #>
 param([Parameter(Mandatory = $true)][string]$Launcher)
 
@@ -17,8 +18,10 @@ $pkg = Join-Path $root "Portable"
 $photos = Join-Path $root "My Photos"
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App\darktable\bin"), (Join-Path $photos "Exports") | Out-Null
 Copy-Item $Launcher (Join-Path $pkg "darktablePortable.exe")
+Copy-Item (Join-Path (Split-Path -Parent $Launcher) "darktablePortable-ThisFile.exe") $pkg
 Set-Content (Join-Path $pkg "App\darktable\bin\darktable.exe") "stand-in"
 $exe = Join-Path $pkg "darktablePortable.exe"
+$thisFileExe = Join-Path $pkg "darktablePortable-ThisFile.exe"
 $ini = Join-Path $pkg "darktablePortable.ini"
 $defaultIni = Join-Path $pkg "App\darktablePortable.default.ini"
 Copy-Item (Join-Path (Split-Path -Parent $PSScriptRoot) "launcher\darktablePortable.default.ini") $defaultIni
@@ -45,13 +48,13 @@ $out = Join-Path $root "cmd.txt"
 $env:DARKTABLE_PORTABLE_DRYRUN = $out
 $failures = 0
 
-function Opened([string[]]$launchArgs) {
+function Opened([string[]]$launchArgs, [string]$program = $exe) {
   if (Test-Path $out) { Remove-Item $out }
   if ($launchArgs.Count -gt 0) {
     $quoted = $launchArgs | ForEach-Object { '"' + $_ + '"' }
-    $p = Start-Process -FilePath $exe -ArgumentList $quoted -Wait -PassThru
+    $p = Start-Process -FilePath $program -ArgumentList $quoted -Wait -PassThru
   } else {
-    $p = Start-Process -FilePath $exe -Wait -PassThru
+    $p = Start-Process -FilePath $program -Wait -PassThru
   }
   $cmd = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { "" }
   if ($cmd -like "NO_RAW*") { return "<no RAW, exit $($p.ExitCode)>" }
@@ -127,6 +130,21 @@ $lines = $cmd -split "`n"
 if ($lines[0] -eq "HANDOFF" -and $lines[1] -ieq $c_raw -and $lines[2] -ieq $a_raw) {
   Write-Host "ok   already running: RAWs are handed to the running darktable"
 } else { Write-Host "FAIL hand-off: $cmd"; $failures++ }
+
+# darktablePortable-ThisFile.exe: same settings, but never swaps in a RAW
+"[darktablePortable]`r`nOpenRaw=yes`r`nExtraArgs=--shared-ini`r`n" | Set-Content -Encoding unicode $ini
+Check "this file: JPG stays the JPG, RAW next to it" (Opened @($a_jpg) $thisFileExe) $a_jpg
+Check "this file: JPG stays the JPG, RAW in parent"  (Opened @($c_jpg) $thisFileExe) $c_jpg
+Check "this file: PNG without a RAW is opened"       (Opened @($d_jpg) $thisFileExe) $d_jpg
+Check "this file: RAW is opened"                     (Opened @($e_raw) $thisFileExe) $e_raw
+Check "this file: uses the same .ini and Data folder" (((Opened @() $thisFileExe) -eq (Opened @())) -and
+  ((Opened @()) -match "--shared-ini")) $true
+Check "the main launcher still opens the RAW"        (Opened @($a_jpg)) $a_raw
+$env:DARKTABLE_PORTABLE_TEST_RUNNING = "1"
+$lines = (Opened @($c_jpg, $a_jpg) $thisFileExe) -split "`n"
+Remove-Item Env:DARKTABLE_PORTABLE_TEST_RUNNING
+Check "this file: JPGs are handed to the running darktable" ($lines -join "|") "HANDOFF|$c_jpg|$a_jpg"
+Check "this file: name shown by Windows" (Get-Item $thisFileExe).VersionInfo.FileDescription "darktable Portable (this file)"
 
 "[darktablePortable]`r`nOpenRaw=no`r`n" | Set-Content -Encoding unicode $ini
 Check "OpenRaw=no keeps the JPG"               (Opened @($a_jpg)) $a_jpg

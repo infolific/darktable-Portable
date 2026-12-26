@@ -21,6 +21,11 @@
  * If there is none, darktable is not started. The RAW extensions come from
  * RawExtensions in darktablePortable.ini.
  *
+ * The same source also builds darktablePortable-ThisFile.exe, with
+ * OPEN_THIS_FILE defined: a second entry for "Open with" that never looks for
+ * a RAW file and opens exactly what it is given. Everything else, including
+ * the settings and the one-darktable-at-a-time hand-off, is shared.
+ *
  * Windows 10 or later.
  */
 
@@ -523,11 +528,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
   wchar_t library[64], extra[2048];
   GetPrivateProfileStringW(INI_SECTION, L"Library", L"memory", library, 64, ini);
   GetPrivateProfileStringW(INI_SECTION, L"ExtraArgs", L"", extra, 2048, ini);
-  wchar_t raw_exts[1024], find_raw_setting[16];
+  wchar_t raw_exts[1024];
   GetPrivateProfileStringW(INI_SECTION, L"RawExtensions", DEFAULT_RAW_EXTS, raw_exts, 1024, ini);
+#ifdef OPEN_THIS_FILE
+  const BOOL open_raw = FALSE;
+#else
+  wchar_t find_raw_setting[16];
   GetPrivateProfileStringW(INI_SECTION, L"OpenRaw", L"yes", find_raw_setting, 16, ini);
   const BOOL open_raw = _wcsicmp(find_raw_setting, L"no") && _wcsicmp(find_raw_setting, L"0")
                         && _wcsicmp(find_raw_setting, L"false");
+#endif
   const BOOL keep_library = !_wcsicmp(library, L"portable");
 
   /* The arguments. When they are all files or folders (what a photo manager

@@ -11,31 +11,38 @@ function Check($name, $ok) { if ($ok) { Write-Host "ok   $name" } else { Write-H
 
 $pkg = Join-Path $RepoRoot ("build\openwith-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + "\darktable Portable")
 New-Item -ItemType Directory -Force -Path (Join-Path $pkg "App") | Out-Null
-Set-Content (Join-Path $pkg "darktablePortable.exe") "stand-in"
 Copy-Item (Join-Path $RepoRoot "packaging\OpenWith.ps1") (Join-Path $pkg "App")
 Copy-Item (Join-Path $RepoRoot "launcher\darktablePortable.default.ini") (Join-Path $pkg "App")
 $script = Join-Path $pkg "App\OpenWith.ps1"
-$exe = Join-Path $pkg "darktablePortable.exe"
-$app = "HKCU:\Software\Classes\Applications\darktablePortable.exe"
+$entries = [ordered]@{
+  "darktablePortable.exe"          = "darktable Portable"
+  "darktablePortable-ThisFile.exe" = "darktable Portable (this file)"
+}
+foreach ($name in $entries.Keys) { Set-Content (Join-Path $pkg $name) "stand-in" }
 
 $defaultBefore = (Get-ItemProperty "HKCU:\Software\Classes\.jpg" -ErrorAction SilentlyContinue).'(default)'
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script
 Check "add exits 0" ($LASTEXITCODE -eq 0)
-$cmd = (Get-ItemProperty "$app\shell\open\command").'(default)'
-Check "open command points at the launcher" ($cmd -eq "`"$exe`" `"%1`"")
-Check "friendly name" ((Get-ItemProperty $app).FriendlyAppName -eq "darktable Portable")
-foreach ($ext in ".dng", ".cr3", ".jpg", ".png") {
-  Check "listed under Open with for $ext" (Test-Path "HKCU:\Software\Classes\$ext\OpenWithList\darktablePortable.exe")
+foreach ($name in $entries.Keys) {
+  $app = "HKCU:\Software\Classes\Applications\$name"
+  $cmd = (Get-ItemProperty "$app\shell\open\command").'(default)'
+  Check "${name}: open command points at it" ($cmd -eq "`"$(Join-Path $pkg $name)`" `"%1`"")
+  Check "${name}: friendly name" ((Get-ItemProperty $app).FriendlyAppName -eq $entries[$name])
+  foreach ($ext in ".dng", ".cr3", ".jpg", ".png") {
+    Check "${name}: listed under Open with for $ext" (Test-Path "HKCU:\Software\Classes\$ext\OpenWithList\$name")
+  }
 }
 $defaultAfter = (Get-ItemProperty "HKCU:\Software\Classes\.jpg" -ErrorAction SilentlyContinue).'(default)'
 Check "default app for .jpg unchanged" ($defaultBefore -eq $defaultAfter)
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Remove
 Check "remove exits 0" ($LASTEXITCODE -eq 0)
-Check "application key removed" (-not (Test-Path $app))
-foreach ($ext in ".dng", ".jpg") {
-  Check "removed from Open with for $ext" (-not (Test-Path "HKCU:\Software\Classes\$ext\OpenWithList\darktablePortable.exe"))
+foreach ($name in $entries.Keys) {
+  Check "${name}: application key removed" (-not (Test-Path "HKCU:\Software\Classes\Applications\$name"))
+  foreach ($ext in ".dng", ".jpg") {
+    Check "${name}: removed from Open with for $ext" (-not (Test-Path "HKCU:\Software\Classes\$ext\OpenWithList\$name"))
+  }
 }
 
 Remove-Item -Recurse -Force (Split-Path -Parent $pkg)
