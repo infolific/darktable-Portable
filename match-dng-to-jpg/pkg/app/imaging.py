@@ -1,0 +1,204 @@
+"""Image maths for the DNG-to-JPG matcher: colour conversion, alignment, scoring."""
+import io
+import numpy as np
+from PIL import Image, ImageCms, ImageDraw, ImageOps
+
+Image.MAX_IMAGE_PIXELS = None
+
+
+def load_jpg(path):
+    """Open a JPG as upright sRGB. Pixel phones save Display P3, so honour the profile."""
+    im = Image.open(path)
+    icc = im.info.get("icc_profile")
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    if icc:
+        try:
+            im = ImageCms.profileToProfile(
+                im, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                ImageCms.createProfile("sRGB"),
+                renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+        except ImageCms.PyCMSError:
+            pass
+    return im
+
+
+def arr(im):
+    return np.asarray(im, dtype=np.float32) / 255.0
+
+
+def lab(rgb):
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    m = np.array([[0.4124564, 0.3575761, 0.1804375],
+                  [0.2126729, 0.7151522, 0.0721750],
+                  [0.0193339, 0.1191920, 0.9503041]], dtype=np.float32)
+    xyz = lin @ m.T / np.array([0.95047, 1.0, 1.08883], dtype=np.float32)
+    f = np.where(xyz > 0.008856, np.cbrt(np.maximum(xyz, 1e-9)), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]),
+                     200 * (f[..., 1] - f[..., 2])], axis=-1)
+
+
+def luma(rgb):
+    return rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+
+def resize(a, w, h):
+    """Area-ish resize of a float image (H, W) or (H, W, 3)."""
+    if a.ndim == 2:
+        return np.asarray(Image.fromarray(a.astype(np.float32)).resize((w, h), Image.BOX if w < a.shape[1] else Image.BILINEAR))
+    return np.stack([resize(a[..., i], w, h) for i in range(a.shape[2])], axis=-1)
+
+
+def _texture(y):
+    """Exposure-independent structure: log luminance minus its local mean, normalised."""
+    l = np.log(np.maximum(y, 0) + 0.03)
+    h, w = l.shape
+    k = max(2, min(h, w) // 12)
+    low = resize(resize(l, max(2, w // k), max(2, h // k)), w, h)
+    t = l - low
+    return np.clip(t / (t.std() + 1e-6), -3, 3)
+
+
+def _ncc(a, b):
+    a = a - a.mean()
+    b = b - b.mean()
+    return float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9))
+
+
+def _sample(img, cx, cy, w, h, angle, outw, outh):
+    """Bilinear sample of a w x h box centred on (cx, cy) (fractions), rotated by angle degrees."""
+    H, W = img.shape
+    u, v = np.meshgrid((np.arange(outw) + 0.5) / outw - 0.5, (np.arange(outh) + 0.5) / outh - 0.5)
+    x, y = u * w * W, v * h * H
+    t = np.deg2rad(angle)
+    xs = cx * W + x * np.cos(t) - y * np.sin(t) - 0.5
+    ys = cy * H + x * np.sin(t) + y * np.cos(t) - 0.5
+    xs, ys = np.clip(xs, 0, W - 1.001), np.clip(ys, 0, H - 1.001)
+    x0, y0 = xs.astype(int), ys.astype(int)
+    fx, fy = xs - x0, ys - y0
+    return ((img[y0, x0] * (1 - fx) + img[y0, x0 + 1] * fx) * (1 - fy)
+            + (img[y0 + 1, x0] * (1 - fx) + img[y0 + 1, x0 + 1] * fx) * fy)
+
+
+def align(raw_rgb, jpg_rgb):
+    """Find which part of the full DNG frame the JPG shows.
+
+    Returns (left, top, right, bottom, angle, similarity); edges are fractions of the frame."""
+    H, W = raw_rgb.shape[:2]
+    jh, jw = jpg_rgb.shape[:2]
+    # height fraction = width fraction * ratio, assuming square pixels
+    ratio = (jh / jw) * (W / H)
+    ry, jy = luma(raw_rgb), luma(jpg_rgb)
+
+    def fit(level, start, steps):
+        scale = level / max(W, H)
+        rt = _texture(resize(ry, round(W * scale), round(H * scale)))
+
+        def score(p):
+            cx, cy, s, ang = p
+            ow, oh = max(8, round(s * W * scale)), max(8, round(s * ratio * H * scale))
+            if s > 1.001 or s * ratio > 1.001 or cx - s / 2 < -0.002 or cx + s / 2 > 1.002 \
+                    or cy - s * ratio / 2 < -0.002 or cy + s * ratio / 2 > 1.002:
+                return -1.0
+            key = (ow, oh)
+            if key not in cache:
+                cache[key] = _texture(resize(jy, ow, oh))
+            return _ncc(_sample(rt, cx, cy, s, s * ratio, ang, ow, oh), cache[key])
+
+        cache = {}
+        best, bs = np.array(start, float), score(start)
+        step = np.array(steps, float)
+        while step[0] > 0.12 / level:
+            moved = False
+            for i in range(4):
+                for d in (-1, 1):
+                    q = best.copy()
+                    q[i] += d * step[i]
+                    v = score(q)
+                    if v > bs + 1e-5:
+                        best, bs, moved = q, v, True
+            if not moved:
+                step /= 2
+        return best, bs
+
+    smax = min(1.0, 1.0 / ratio)
+    starts = []
+    for s in np.linspace(smax, 0.45 * smax, 12):
+        rx, ryy = (1 - s) / 2, (1 - s * ratio) / 2
+        for cx in sorted({0.5, 0.5 - rx * 0.5, 0.5 + rx * 0.5}):
+            for cy in sorted({0.5, 0.5 - ryy * 0.5, 0.5 + ryy * 0.5}):
+                starts.append((cx, cy, s, 0.0))
+    coarse = [fit(96, s, (0.02, 0.02, 0.02, 0.5)) for s in starts]
+    coarse.sort(key=lambda t: -t[1])
+    best, bs = fit(256, tuple(coarse[0][0]), (0.008, 0.008, 0.008, 0.4))
+    best, bs = fit(700, tuple(best), (0.003, 0.003, 0.003, 0.2))
+    cx, cy, s, ang = best
+    box = (max(0.0, cx - s / 2), max(0.0, cy - s * ratio / 2),
+           min(1.0, cx + s / 2), min(1.0, cy + s * ratio / 2))
+    return (*map(float, box), float(ang), float(bs))
+
+
+def grid_lab(rgb, nx, ny):
+    """Lab of block averages, plus the spread of L inside each block."""
+    return lab(np.clip(resize(rgb, nx, ny), 0, 1))
+
+
+def difference(a, b):
+    """Average colour difference (Delta E 76) after a light blur, so noise and tiny shifts don't count."""
+    h, w = b.shape[:2]
+    nx = min(w, 128)
+    ny = max(2, round(nx * h / w))
+    d = grid_lab(a, nx, ny) - grid_lab(b, nx, ny)
+    e = np.sqrt((d ** 2).sum(-1))
+    return dict(average=round(float(e.mean()), 2), worst_5_percent=round(float(np.percentile(e, 95)), 2),
+                brightness=round(float(d[..., 0].mean()), 2), green_red=round(float(d[..., 1].mean()), 2),
+                blue_yellow=round(float(d[..., 2].mean()), 2)), e
+
+
+def zones(a, b):
+    """Difference by JPG brightness, for the agent to reason about."""
+    nx = 96
+    ny = max(2, round(nx * b.shape[0] / b.shape[1]))
+    la, lb = grid_lab(a, nx, ny), grid_lab(b, nx, ny)
+    out = {}
+    for name, lo, hi in (("shadows", -1, 30), ("midtones", 30, 70), ("highlights", 70, 101)):
+        m = (lb[..., 0] > lo) & (lb[..., 0] <= hi)
+        if m.mean() < 0.01:
+            continue
+        d = (la - lb)[m].mean(0)
+        ca, cb = np.hypot(la[..., 1], la[..., 2])[m].mean(), np.hypot(lb[..., 1], lb[..., 2])[m].mean()
+        out[name] = dict(share_percent=round(float(m.mean() * 100)), brightness=round(float(d[0]), 1),
+                         green_red=round(float(d[1]), 1), blue_yellow=round(float(d[2]), 1),
+                         colorfulness=round(float(ca - cb), 1))
+    return out
+
+
+def bands(rgb, levels=3):
+    """RMS energy of successive fine-to-coarse detail bands of luminance."""
+    y = lab(rgb)[..., 0]
+    out = []
+    for _ in range(levels):
+        h, w = y.shape
+        half = resize(y, w // 2, h // 2)
+        out.append(float(np.sqrt(np.mean((y[:h // 2 * 2, :w // 2 * 2] - np.kron(half, np.ones((2, 2)))) ** 2))) + 0.02)
+        y = half
+    return np.array(out)
+
+
+def comparison(jpg, dng, width=560):
+    """One JPEG for the agent: target, current DNG, and a difference map."""
+    h = round(width * jpg.shape[0] / jpg.shape[1])
+    if h > width * 1.4:
+        width = round(width * 0.7)
+        h = round(width * jpg.shape[0] / jpg.shape[1])
+    a, b = (Image.fromarray((np.clip(x, 0, 1) * 255).astype(np.uint8)).resize((width, h), Image.LANCZOS) for x in (jpg, dng))
+    _, e = difference(dng, jpg)
+    m = np.clip(e / 20, 0, 1)
+    heat = Image.fromarray((np.stack([m, m * 0.45, 0.15 * (1 - m)], -1) * 255).astype(np.uint8)).resize((width, h), Image.BILINEAR)
+    sheet = Image.new("RGB", (width * 3 + 16, h + 18), "white")
+    d = ImageDraw.Draw(sheet)
+    for i, (t, im) in enumerate((("TARGET JPG", a), ("DNG NOW", b), ("DIFFERENCE (bright = worse)", heat))):
+        sheet.paste(im, (i * (width + 8), 18))
+        d.text((i * (width + 8) + 4, 3), t, fill="black")
+    buf = io.BytesIO()
+    sheet.save(buf, "JPEG", quality=82)
+    return buf.getvalue()
