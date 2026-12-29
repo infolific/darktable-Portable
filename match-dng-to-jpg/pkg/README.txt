@@ -32,6 +32,14 @@ WHAT IT WRITES
     temp\                          darktable's temporary files, deleted at the end
 darktable's library exists in memory only.
 
+FINDING THE TWO EDITS IN DARKTABLE
+- The matched edit is named, for example, "Qwen3.8-27B-Q4_K_M Edits 2026-12-29
+  18:48". The name is in the duplicate manager, on the left of the darkroom.
+- darktable's default edit is the first part of the history panel: click the last
+  step before Match's changes to see it, and the top step to return to the match.
+  log.txt says how many steps are defaults. If you change something while the
+  default step is selected, darktable drops the matched steps.
+
 WHICH XMP FILES IT MAY CHANGE WITHOUT ASKING
 - no sidecar, or a sidecar without darktable edits
 - only darktable's automatic defaults

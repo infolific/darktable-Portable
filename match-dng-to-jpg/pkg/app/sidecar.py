@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 DT = "{http://darktable.sf.net/}"
 RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 # darktable data that isn't an edit: never replaced
-KEEP = {"colorlabels", "import_timestamp", "export_timestamp", "print_timestamp", "version_name", "neural_restore"}
+KEEP = {"colorlabels", "import_timestamp", "export_timestamp", "print_timestamp", "neural_restore"}
 
 
 def _descriptions(root):
@@ -121,8 +121,8 @@ def classify(dng, ledger):
     return "unknown", "can't tell who made the darktable edits"
 
 
-def merge(original, fresh):
-    """original's non-darktable content + fresh's darktable edit. Returns bytes."""
+def merge(original, fresh, name):
+    """original's non-darktable content + fresh's darktable edit, with darktable's version name set. Returns bytes."""
     for m in re.finditer(rb'xmlns:([\w.-]+)="([^"]+)"', original + fresh):
         prefix = m.group(1).decode()
         if not re.match(r"ns\d+$", prefix):
@@ -144,6 +144,7 @@ def merge(original, fresh):
         for c in d:
             if _is_edit(c.tag):
                 ds[0].append(c)
+    ds[0].set(DT + "version_name", name)
     if others(a) != before:
         raise ValueError("merging would have changed non-darktable data")
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(a, encoding="utf-8") + b"\n"

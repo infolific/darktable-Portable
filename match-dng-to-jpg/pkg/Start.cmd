@@ -23,7 +23,7 @@ for %%F in ("%KOBOLD%" "%MODEL%" "%MMPROJ%" "%DTMCP%" "%PY%") do if not exist "%
   exit /b 1
 )
 
-"%PY%" -I -X utf8 "%ROOT%app\setup.py" "%DTMCP%" "%DATA%"
+"%PY%" -I -X utf8 "%ROOT%app\setup.py" "%DTMCP%" "%DATA%" "%MODEL%"
 if errorlevel 1 (
   if not defined MATCH_TEST pause
   exit /b 1

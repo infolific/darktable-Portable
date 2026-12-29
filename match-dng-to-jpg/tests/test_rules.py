@@ -63,8 +63,13 @@ o1, o2 = ET.fromstring(LR.split("?>", 1)[1]), ET.parse(D + ".xmp").getroot()
 check("other apps' data untouched", sidecar.others(o1) == sidecar.others(o2))
 check("saved ones recognised", all(sidecar.classify(x, L)[0] == "tool" for x in (A, B, D)))
 used = {li.get(sidecar.DT + "operation") for li in ET.parse(A + ".xmp").getroot().iter(sidecar.RDF + "li")} - {None}
+ops = lambda p: [li.get(sidecar.DT + "operation") for li in ET.parse(p).getroot().iter(sidecar.RDF + "li") if li.get(sidecar.DT + "operation")]
+hist = ops(A + ".xmp"); n = hist.index("gamma"); print("history:", hist)
+check("defaults come first", len(hist) > len(set(hist)) and set(hist[:len(set(hist)) - 2]) >= {"rawprepare", "colorin", "colorout", "gamma"})
 print("modules in history:", sorted(used)); check("no other tone mapper", not used & {"sigmoid", "filmicrgb"})
 edit(D, [{"operation": "exposure", "params": {"exposure": 1}}])
+name = ET.parse(D + ".xmp").getroot().find(".//" + sidecar.RDF + "Description").get(sidecar.DT + "version_name")
+check("darktable keeps the edit's name", (name or "").startswith("AI Edits 20"), name)
 check("later manual edit detected", sidecar.classify(D, L)[0] == "manual")
 r = app.start_folder(F); check("rescan", (r["ready_to_match"], r["already_matched_by_this_tool"], r["need_permission_count"]) == (0, 2, 2))
 before = sha(C + ".xmp"); server.ask_person = lambda t: False; app.ask_permission()

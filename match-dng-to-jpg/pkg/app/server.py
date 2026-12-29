@@ -67,7 +67,8 @@ def ask_person(text):
 
 
 class App:
-    def __init__(self, exe, data, workers):
+    def __init__(self, exe, data, workers, model="AI"):
+        self.model = model
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
         sessions = os.path.join(data, "temp")
@@ -265,13 +266,13 @@ class App:
         if not ok:
             self.mark("skipped", why)
             return {"result": f"Not saved: the sidecar changed while this was running ({why}).", "next_step": "Call next_photo."}
-        write_sidecar(self, dng, m)
+        name, defaults = write_sidecar(self, dng, m)
         self.ledger.add(sidecar.signature(sidecar.ET.parse(sidecar.path_for(dng)).getroot()), dng, m.score["average"])
-        self.log(f"saved {sidecar.path_for(dng)}")
+        self.log(f"saved {sidecar.path_for(dng)} as \"{name}\"; history steps 1-{defaults} are darktable's defaults")
         self.mark("saved")
         if self.pos + 1 < len(self.queue):
             self.job(self.pos + 1)
-        return {"result": f"Saved {os.path.basename(sidecar.path_for(dng))}", "remaining": len(self.queue) - self.pos - 1, "next_step": "Call next_photo."}
+        return {"result": f"Saved {os.path.basename(sidecar.path_for(dng))}", "edit_name": name, "remaining": len(self.queue) - self.pos - 1, "next_step": "Call next_photo."}
 
     def skip_photo(self, reason=""):
         if not 0 <= self.pos < len(self.queue):
@@ -300,6 +301,7 @@ def write_sidecar(app, dng, m):
     """darktable writes the edit; only its darktable part is then put into the existing sidecar, if there is one."""
     p = sidecar.path_for(dng)
     original = app.fingerprint(dng)
+    name = f"{app.model} Edits {time.strftime('%Y-%m-%d %H:%M')}"
     app.last_backup = sidecar.backup(dng, os.path.join(app.data, "xmp-backups"))
     sv = darktable.Server(app.exe, os.path.join(app.temp, f"save{time.time_ns()}"), app.dtlog, write_xmp="after edit")
     try:
@@ -310,7 +312,7 @@ def write_sidecar(app, dng, m):
             fresh = f.read()
         if fresh == original:
             raise RuntimeError("darktable didn't write the sidecar")
-        final = sidecar.merge(original, fresh) if original else fresh
+        final = sidecar.merge(original or fresh, fresh, name)
         sidecar.write_atomic(p, final)
         # prove that darktable reads the saved sidecar back as the picture that was approved
         check = darktable.Server(app.exe, os.path.join(app.temp, f"check{time.time_ns()}"), app.dtlog)
@@ -330,6 +332,7 @@ def write_sidecar(app, dng, m):
         elif os.path.exists(p):
             os.remove(p)
         raise
+    return name, photo.n
 
 
 def schema(props=None, required=()):
@@ -365,10 +368,10 @@ def call(app, name, args):
 
 def main():
     exe, data = sys.argv[1], sys.argv[2]
-    workers = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    model = sys.argv[3] if len(sys.argv) > 3 else "AI"
     out = sys.stdout.buffer
     sys.stdout = sys.stderr
-    app = App(exe, data, workers)
+    app = App(exe, data, 1, model)
     try:
         for line in sys.stdin.buffer:
             try:

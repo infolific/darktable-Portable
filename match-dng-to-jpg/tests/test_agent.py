@@ -8,7 +8,7 @@ import kcpp_agent as ka, mkdng
 from pathlib import Path
 from PIL import Image
 T = tempfile.mkdtemp(prefix="agent test "); data = os.path.join(T, "data")
-subprocess.run([sys.executable, "-I", "-X", "utf8", os.path.join(APP, "setup.py"), exe, data], check=True)
+subprocess.run([sys.executable, "-I", "-X", "utf8", os.path.join(APP, "setup.py"), exe, data, "Qwen3.8-27B-Q4_K_M.gguf"], check=True)
 s = ka.load_session_file(Path(data, "agent-session.json"))
 names = {t["function"]["name"] for t in ka.TOOLS}
 assert set(s["disabled_tools"]) == names - {"ask_user"}, names
@@ -32,6 +32,6 @@ while True:
     r = ka.limit_text(ka.call_mcp_tool(Fake(), "next_photo", {}), "tool result", s["max_tool_result_chars"])
     if "Still working" not in r: break
 assert len(ns["sweep_media_from_mcpcontent"](r)) == 1; print("the agent's model gets the picture")
-r = ka.call_mcp_tool(Fake(), "save_photo", {}); print(r); assert "Saved" in r and os.path.exists(d + ".xmp")
+r = ka.call_mcp_tool(Fake(), "save_photo", {}); print(r); assert "Qwen3.8-27B-Q4_K_M Edits 20" in r and "Saved" in r and os.path.exists(d + ".xmp")
 c.process.stdin.close(); c.process.wait(30); left = os.listdir(os.path.join(data, "temp")); assert not left, left
 print("AGENT TEST PASS")

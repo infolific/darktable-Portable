@@ -39,9 +39,10 @@ def session(data):
 
 def main():
     exe, data = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    model = os.path.splitext(os.path.basename(sys.argv[3]))[0]
     os.makedirs(data, exist_ok=True)
     mcp = {"mcpServers": {"match-dng-to-jpg": {"command": sys.executable,
-                                               "args": ["-I", "-X", "utf8", os.path.join(HERE, "server.py"), exe, data]}}}
+                                               "args": ["-I", "-X", "utf8", os.path.join(HERE, "server.py"), exe, data, model]}}}
     for name, content in (("mcp.json", mcp), ("agent-session.json", session(data))):
         with open(os.path.join(data, name), "w", encoding="utf-8") as f:
             json.dump(content, f, indent=2, ensure_ascii=False)
