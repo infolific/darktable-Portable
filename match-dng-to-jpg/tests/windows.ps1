@@ -15,7 +15,7 @@ $c = Get-Content -Raw (Join-Path $app "Start.cmd")
 foreach ($k in @{KOBOLD=$py; MODEL=$py; MMPROJ=$py; DTMCP=$mcp; DATA=(Join-Path $w "data & settings")}.GetEnumerator()) {
   $c = $c -replace "(?m)^set ""$($k.Key)=.*?""", ("set ""$($k.Key)=" + $k.Value.Replace('$','$$') + '"')
 }
-Set-Content -NoNewline (Join-Path $app "Start.cmd") $c
+[IO.File]::WriteAllText((Join-Path $app "Start.cmd"), $c)
 $env:MATCH_TEST = "1"; & (Join-Path $app "Start.cmd"); if ($LASTEXITCODE) { throw "Start.cmd failed" }
 Get-Content (Join-Path $w "data & settings\mcp.json")
 $env:PYTHONUTF8 = "1"
