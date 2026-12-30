@@ -1,6 +1,5 @@
 """Choosing soft masks and writing them into a sidecar. No darktable needed."""
 import os
-import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -60,6 +59,15 @@ def test_blocks_on_the_sensor():
     assert np.allclose((x[0, 0], y[0, 0]), (0.0125, 1 - 1 / 60)) and np.allclose((x[-1, 0], y[0, -1]), (1 - 0.0125, 1 / 60))
     x, y = areas.Sensor(400, 300, 1, 10, 0, 10, 0).blocks(40, 30, (0.5, 0, 1, 1))
     assert np.allclose((x[0, 0], x[0, -1]), ((10 + 380 * (0.5 + 0.5 / 80)) / 400, (10 + 380 * (1 - 0.5 / 80)) / 400))
+
+
+def test_ellipse_is_the_one_darktable_draws():
+    """Radii and border are shares of the shorter side; across the border the mask falls with the square."""
+    shape = np.array([0.5, 0.5, np.log(0.2), np.log(0.1), 1.5, np.log(0.4), 1.0])     # turned upright
+    x, y = np.array([0.5, 0.5, 0.5, 0.65, 0.95]), np.array([0.5, 0.69, 0.9, 0.5, 0.5])
+    far = 0.4, 0.2      # of the short side: the third point upwards, the fourth sideways
+    want = [1, 1, ((0.36 - far[0] ** 2) / (0.36 - 0.04)) ** 2, ((0.25 - far[1] ** 2) / (0.25 - 0.01)) ** 2, 0]
+    assert np.allclose(areas.Sensor(400, 300, 1, 0, 0, 0, 0).ellipse(x, y, shape), want, atol=1e-4)
 
 
 def test_masks_for_a_dark_and_a_light_area():
