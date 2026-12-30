@@ -34,9 +34,27 @@ def test_align_finds_the_frame(box):
     assert np.allclose(imaging.align(view(FRAME), view(box))[:4], want, atol=0.0006)
 
 
-def test_jpg_is_cut_to_the_dngs_frame():
+def test_jpg_is_compared_where_it_shows_the_dngs_frame():
     m = matcher.Match.__new__(matcher.Match)
     m.jpg_full = Image.new("RGB", (1000, 2000))
-    assert m._trim_jpg(-0.002, 0.1, 1.003, 0.9) == (0.0, 0.1, 1.0, 0.9)
-    assert m.jpg_full.size == (995, 2000)
-    assert m._trim_jpg(0.1, 0.1, 0.9, 0.9) == (0.1, 0.1, 0.9, 0.9) and m.jpg_full.size == (995, 2000)
+    m._frame([], -0.002, 0.1, 1.003, 0.9)
+    assert m.crop == (0.0, 0.1, 1.0, 0.9) and np.allclose(m.box, (1000 * 0.002 / 1.005, 0, 1000 * 1.002 / 1.005, 2000))
+    assert m.geometry[0]["params"]["cy"] == 0.1
+    m._frame([], -0.001, -0.001, 1.001, 1.001)
+    assert m.crop == (0.0, 0.0, 1.0, 1.0) and m.geometry == []     # the whole DNG needs no crop
+
+
+@pytest.mark.parametrize("ax, bx, ay, by", [(0.0, 0.0, 0.0, 0.0), (0.0012, 0.003, -0.0009, -0.002)])
+def test_offsets_to_a_fraction_of_a_pixel(ax, bx, ay, by):
+    w, h = 900, 1200
+    jpg = np.stack([np.asarray(scene())] * 3, -1)
+    box = lambda n, a, b: (n * (-a + 0.5 - 0.5 / (1 + b)), n * (-a + 0.5 + 0.5 / (1 + b)))      # what the DNG shows of it
+    (left, right), (top, bottom) = box(w, ax, bx), box(h, ay, by)
+    big = Image.fromarray(np.pad(np.asarray(scene()), 20, "edge"))
+    dng = np.stack([np.asarray(big.resize((w, h), Image.BICUBIC, (left + 20, top + 20, right + 20, bottom + 20)))] * 3, -1)
+    assert np.allclose(imaging.offsets(dng, jpg), (ax, bx, ay, by), atol=0.0002)
+
+
+def test_offsets_of_different_pictures():
+    r = np.random.default_rng(3)
+    assert imaging.offsets(*(np.repeat(r.random((600, 450, 1)).astype("float32"), 3, 2) for _ in range(2))) is None

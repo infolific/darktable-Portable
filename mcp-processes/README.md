@@ -17,11 +17,12 @@ Jobs that an AI agent does with darktable's MCP server (`darktable-mcp.exe`, dar
 | `common/app_base.py` | Command line, console output, working folder and JSON files: exact copies of [app-templates](https://github.com/infolific/app-templates) blocks |
 | `common/launch.py` | Checking the paths given, choosing the Python for the server |
 | `common/koboldcpp.py` | KoboldCpp's settings files and command line |
-| `common/darktable.py` | Runs `darktable-mcp.exe` on an in-memory library in a temporary folder; `Photo` allows only the modules it is given |
+| `common/darktable.py` | Runs `darktable-mcp.exe` on an in-memory library in a temporary folder; `Photo` allows only the modules it is given; `write_edit` has darktable write a sidecar |
+| `common/xmp_masks.py` | Adds exposures with drawn masks to a sidecar, which darktable's MCP server can't do |
 | `common/report.py` | A process's CSV report for Excel, one file that every run adds to |
 | `common/sidecar.py` | XMP sidecars: who made the edits, the record of a process's own edits, backups, merging |
 | `common/mcp_stdio.py`, `common/permission.py` | The MCP protocol; the Yes/No window only a person can answer |
-| `tools/build_zip.py` | Builds `mcp-processes.zip`: every process, `common/` and one Python with NumPy and Pillow, in this same layout |
+| `tools/build_zip.py` | Builds `mcp-processes.zip`: every process, `common/` and one Python with NumPy, Pillow and rawpy, in this same layout |
 
 ## Adding a process
 
