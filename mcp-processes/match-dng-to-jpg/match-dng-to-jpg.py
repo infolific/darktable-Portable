@@ -43,7 +43,7 @@ from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.2.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "1.3.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-30"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 

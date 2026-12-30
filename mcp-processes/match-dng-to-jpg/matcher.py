@@ -51,6 +51,7 @@ P = {
 }
 TONE = [k for k in P if not k.startswith(("detail_", "sharpen_")) and k not in ("denoise", "capture_sharpening")]
 FIT_SIZE = 360
+AREA_OFF = 1.5   # a ninth of the picture this much lighter or darker (L, 0 to 100) than in the JPG is worth a mask
 
 
 class Cancelled(Exception):
@@ -357,6 +358,16 @@ class Match:
         self.detail()
         self.auto = dict(self.values)
         self.review()
+        # what a stop of exposure does to each area, so that a leftover difference can be told as an exposure to mask in
+        step = 0.5 if self.values["exposure"] + 0.5 <= P["exposure"][5] else -0.5
+        moved = self.photo.render(self.stack(dict(self.values, exposure=self.values["exposure"] + step)), 1000)
+        self.per_stop = (imaging.area_brightness(moved) - imaging.area_brightness(self.image)) / step
+
+    def area_exposure(self):
+        """{area: exposure in EV that would bring it to the JPG's brightness}, for the areas that visibly need it."""
+        off = imaging.area_brightness(self.jpg_view) - imaging.area_brightness(self.image)
+        ev = off / np.maximum(self.per_stop, 1)   # nearly white or black areas hardly react
+        return {name: round(float(np.clip(e, -2, 2)), 2) for name, o, e in zip(imaging.AREAS, off, ev) if abs(o) >= AREA_OFF}
 
     def review(self):
         self.image = self.photo.render(self.stack(), 1000)

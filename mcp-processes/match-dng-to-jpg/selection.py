@@ -64,6 +64,12 @@ def iso_date(text):
 def capture_time(dng):
     """When the photo was taken, by the camera's clock, from the DNG's EXIF data: "2026-12-22 10:16:53". Blank when it
     isn't there. File dates change when files are copied, and Pixel file names are in UTC, so neither is used."""
+    return exif(dng)[0]
+
+
+def exif(dng):
+    """(capture time, ISO) from the DNG's EXIF data, each blank when it isn't there."""
+    taken = iso = ""
     try:
         with open(dng, "rb") as fh:
             head = fh.read(8)
@@ -82,17 +88,19 @@ def capture_time(dng):
             def number(value):
                 return struct.unpack(order + "I", value)[0]
 
-            exif = entries(number(entries(number(head[4:]))[0x8769][1]))
+            tags = entries(number(entries(number(head[4:]))[0x8769][1]))
+            if 0x8827 in tags:
+                iso = struct.unpack(order + "H", tags[0x8827][1][:2])[0] or ""
             for tag in (0x9003, 0x9004):   # DateTimeOriginal, DateTimeDigitized
-                if tag in exif:
-                    fh.seek(number(exif[tag][1]))
+                if tag in tags and not taken:
+                    fh.seek(number(tags[tag][1]))
                     try:
-                        return str(datetime.datetime.strptime(fh.read(19).decode("ascii"), "%Y:%m:%d %H:%M:%S"))
+                        taken = str(datetime.datetime.strptime(fh.read(19).decode("ascii"), "%Y:%m:%d %H:%M:%S"))
                     except ValueError:   # 0000:00:00, or spaces: the camera's clock wasn't set
                         pass
     except (OSError, KeyError, struct.error):
         pass
-    return ""
+    return taken, iso
 
 
 class Selection:

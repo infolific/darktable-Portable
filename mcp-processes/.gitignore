@@ -9,4 +9,5 @@ agent-session.json
 edited-by-this-tool*.json
 log.txt
 *.log
-reports/
+* report.csv
+* report (waiting).csv

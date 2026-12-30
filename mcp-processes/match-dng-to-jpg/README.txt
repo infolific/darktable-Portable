@@ -89,13 +89,34 @@ WHAT IT WRITES
                                    use the same working folder every time: without
                                    it, its own edits count as manual ones
     xmp-backups\                   every sidecar as it was before being replaced
-    reports\                       one CSV a run, for Excel: every photo with its
-                                   result, scores, and "Check this one" when the
-                                   match is weak. "Changes by the AI" and the two
-                                   differences show whether the AI improved it
+    Match DNG to JPG report.csv    every photo Match worked on, for Excel. Each run
+                                   adds its lines at the end (see THE REPORT)
     log.txt, darktable.log         logs
     tmp\                           darktable's temporary files, deleted at the end
 darktable's library exists in memory only.
+
+THE REPORT
+One line for each photo saved, skipped or failed, or left alone because you said
+No. The preview lists the photos that weren't worked on. You can sort the file,
+add columns and notes, or delete lines: Match only adds its own lines. If it is
+open in Excel during a run, the new lines wait in "Match DNG to JPG report
+(waiting).csv", and the next run moves them over.
+- Check this one: the match is weak, and why.
+- Areas to lighten, Areas to darken: parts of the picture, in thirds, that still
+  differ from the JPG, and the exposure to add there. For "bottom +0.26 EV", add a
+  second exposure instance in darktable, set it to +0.26 EV and mask it to the
+  bottom of the picture. Areas in the same direction can often share a mask.
+- Difference: before, after the automatic match, and in the saved edit. Under 3 is
+  close, over 5 is weak. "Worst 5%" is high when small parts are far off.
+- Brightness, also of shadows, midtones and highlights: positive means the edit is
+  brighter than the JPG, negative darker.
+- Green to red, Blue to yellow, Colorfulness: positive means the edit is redder,
+  yellower or more colorful than the JPG.
+- Framing: 1 is a perfect fit. Under 0.5, the two may be different pictures.
+- Fine sharpness %: 100 is as sharp as the JPG.
+- ISO, Exposure set, Denoise set: a high ISO or exposure with no denoise is worth
+  a look at 100% for noise.
+- Changes by the AI: with the differences, shows whether the AI improved the match.
 
 FINDING THE TWO EDITS IN DARKTABLE
 - The matched edit is named, for example, "Qwen3.8-27B-Q4_K_M Edits 2026-12-29
