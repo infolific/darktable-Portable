@@ -9,6 +9,8 @@ def pair(n, dng, jpg):
     mkdng.make(os.path.join(src, dng), os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng"), size=(800, 600))
     Image.open(os.path.join(src, jpg)).convert("RGB").resize((800, 600)).save(os.path.join(F, f"PXL_{n}.RAW-01.COVER.jpg"))
 pair(1, "coffee.png", "coffee.png"); pair(2, "chelsea.png", "astronaut.png"); pair(3, "chelsea.png", "chelsea.png"); pair(4, "coffee.png", "coffee.png")
+j = os.path.join(F, "PXL_3.RAW-01.COVER.jpg"); im = Image.open(j).convert("RGB")   # the phone lightened the bottom
+im.paste(im.crop((0, 400, 800, 600)).point(lambda x: min(255, int(x * 1.3))), (0, 400)); im.save(j, quality=95)
 def run(*more):
     r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(H, "..", "match-dng-to-jpg.py"), "--working-folder-path", W, "--photo-folder-path", F,
                         "--darktable-mcp-file-path", exe, "--use-ai", "FALSE", *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
@@ -18,11 +20,15 @@ r = run(); assert r.returncode == 0 and "Will be edited: 4" in r.stdout and not 
 r = run("--preview", "FALSE", "--maximum-photos", "3"); assert r.returncode == 0, r.returncode
 assert xmps() == ["1", "3"], xmps()   # 2 shows two different scenes, 4 is past the limit
 assert "Saved 2, skipped or failed 1." in r.stdout
-found, = glob.glob(os.path.join(glob.escape(W), "reports", "*.csv"))
-rows = {x["Photo"][4]: x for x in csv.DictReader(open(found, encoding="utf-8-sig", newline=""))}
-assert [rows[n]["Result"] for n in "1234"] == ["Saved", "Skipped", "Saved", "Left for another run"], rows
+found = os.path.join(W, "Match DNG to JPG report.csv")
+def read(): return list(csv.DictReader(open(found, encoding="utf-8-sig", newline="")))
+rows = {x["Photo"][4]: x for x in read()}
+assert [(n, rows[n]["Result"]) for n in rows] == [("1", "Saved"), ("2", "Skipped"), ("3", "Saved")], rows
+print("areas:", rows["3"]["Areas to lighten"], "|", rows["3"]["Areas to darken"], "|", rows["1"]["Areas to lighten"], "|", rows["1"]["Areas to darken"])
+assert "bottom" in rows["3"]["Areas to lighten"] and rows["3"]["Exposure set"] and rows["3"]["Midtones brightness"], rows["3"]
 assert float(rows["1"]["Difference, final"]) < float(rows["1"]["Difference before"]) and rows["1"]["Changes by the AI"] == "0"
 assert rows["1"]["Edit name"].startswith("Match Edits 20") and "framing" in rows["2"]["Check this one"]
+r = run("--preview", "FALSE", "--maximum-photos", "1"); assert r.returncode == 0 and len(read()) == 4 and read()[3]["Photo"][4] == "2", read()
 r = run(); assert "left alone: 2" in r.stdout and "Will be edited: 2" in r.stdout
 assert not os.listdir(os.path.join(W, "tmp"))
 print("WITHOUT AI PASS")

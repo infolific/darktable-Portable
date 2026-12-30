@@ -60,6 +60,15 @@ def test_capture_time(tmp_path, order, tag, taken, found):
     assert selection.capture_time(str(tmp_path / "a.dng")) == found
 
 
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_iso(tmp_path, order):
+    dng(tmp_path / "a.dng", "2026:12:22 10:16:53", order)
+    data = bytearray((tmp_path / "a.dng").read_bytes())
+    data[28:40] = struct.pack(order + "HHIHH", 0x8827, 3, 1, 640, 0)
+    (tmp_path / "a.dng").write_bytes(data)
+    assert selection.exif(str(tmp_path / "a.dng")) == ("", 640)
+
+
 def test_dates_include_both_days(photo):
     for name, taken in (("a", "2026:12:20 23:59:59"), ("b", "2026:12:21 00:00:00"), ("c", "2026:12:22 23:59:59"),
                         ("d", "2026:12:23 00:00:00"), ("e", "")):
@@ -96,23 +105,71 @@ def test_limit_takes_photos_that_need_no_question_first(photo):
     assert (names(s.ready), names(s.permission), names(s.later)) == (["b", "c"], ["a"], ["d"])
 
 
-def test_report(tmp_path):
-    problems = []
-    r = report.Report(str(tmp_path / "reports"), "Match", ("Photo", "Result"), problems.append)
-    r.set("k1", Photo="=1+1\u00e9.dng", Result="Not reached")
-    r.set("k2", Photo="b, c.dng")
-    assert r.save()
-    r.set("k1", Result="Saved")
-    assert r.save()
-    raw = open(r.path, "rb").read()
-    assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\r\n") == raw.count(b"\n") == 3
-    with open(r.path, encoding="utf-8-sig", newline="") as fh:
-        assert list(csv.reader(fh)) == [["Photo", "Result"], ["'=1+1\u00e9.dng", "Saved"], ["b, c.dng", ""]]
-    assert report.Report(str(tmp_path / "reports"), "Match", (), problems.append).path != r.path and not problems
+COLUMNS, KEY = ("Run", "Photo", "Result"), ("Run", "Photo")
 
 
-def test_report_that_cannot_be_written_does_not_stop_the_run(tmp_path):
-    (tmp_path / "reports").write_text("a file where the folder should be")
-    problems = []
-    assert not report.Report(str(tmp_path / "reports"), "Match", ("Photo",), problems.append).save()
-    assert problems
+@pytest.fixture
+def new_report(tmp_path):
+    """new_report() is a run's report on the same file; its problems are in new_report.problems."""
+    def make():
+        return report.Report(make.path, COLUMNS, KEY, make.problems.append)
+    make.path, make.problems = str(tmp_path / "work" / "Match report.csv"), []
+    make.rows = lambda path=make.path: list(csv.reader(open(path, encoding="utf-8-sig", newline="")))
+    return make
+
+
+def test_every_run_adds_to_one_report(new_report):
+    r = new_report()
+    assert r.add(Run="1", Photo="=1+1\u00e9.dng", Result="Skipped") and r.add(Run="1", Photo="b, c.dng")
+    assert r.add(Run="1", Photo="=1+1\u00e9.dng", Result="Saved")      # the same line, filled in
+    r = new_report()
+    assert r.add(Run="2", Photo="b, c.dng", Result="Saved") and r.saved_to == new_report.path
+    assert new_report.rows() == [list(COLUMNS), ["1", "'=1+1\u00e9.dng", "Saved"], ["1", "b, c.dng", ""], ["2", "b, c.dng", "Saved"]]
+    raw = open(new_report.path, "rb").read()
+    assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\r\n") == raw.count(b"\n") == 4
+    assert os.listdir(os.path.dirname(new_report.path)) == ["Match report.csv"] and not new_report.problems
+
+
+def test_what_the_person_did_to_the_report_is_kept(new_report):
+    """Excel's other encodings and separators, columns in another order, a column of their own and a note beside the table."""
+    os.makedirs(os.path.dirname(new_report.path))
+    for encoding, sep in (("utf-8-sig", ","), ("cp1252", ";")):
+        with open(new_report.path, "w", encoding=encoding, newline="") as fh:
+            fh.write("Photo;Run;Mine\r\n\u00e9.dng;1;redo;look\r\n".replace(";", sep))
+        assert new_report().add(Run="2", Photo="b.dng", Result="Saved")
+        assert new_report.rows() == [["Photo", "Run", "Mine", "Column 4", "Result"], ["\u00e9.dng", "1", "redo", "look", ""],
+                                     ["b.dng", "2", "", "", "Saved"]]
+
+
+def test_lines_wait_while_the_report_is_open_in_excel(new_report, monkeypatch):
+    new_report().add(Run="1", Photo="a", Result="Saved")
+    write = report.write_text_file
+
+    def locked(path, *args):
+        if path == new_report.path:
+            raise PermissionError("open in Excel")
+        write(path, *args)
+    monkeypatch.setattr(report, "write_text_file", locked)
+    for run in "23":
+        r = new_report()
+        assert not r.add(Run=run, Photo="a", Result="Saved") and r.saved_to == r.waiting
+    assert [x[0] for x in new_report.rows()] == ["Run", "1"] and [x[0] for x in new_report.rows(r.waiting)] == ["Run", "2", "3"]
+    monkeypatch.undo()
+    assert new_report().add(Run="4", Photo="a", Result="Saved")
+    assert [x[0] for x in new_report.rows()] == ["Run", "1", "2", "3", "4"] and not os.path.exists(r.waiting)
+
+
+def test_another_file_with_the_reports_name_is_left_alone(new_report):
+    os.makedirs(os.path.dirname(new_report.path))
+    with open(new_report.path, "w") as fh:
+        fh.write("Name,Price\nApple,1\n")
+    r = new_report()
+    assert not r.add(Run="1", Photo="a") and r.saved_to == r.waiting and new_report.problems
+    assert open(new_report.path).read() == "Name,Price\nApple,1\n"
+
+
+def test_report_that_cannot_be_written_does_not_stop_the_run(new_report):
+    with open(os.path.dirname(new_report.path), "w") as fh:
+        fh.write("a file where the folder should be")
+    r = new_report()
+    assert not r.add(Run="1", Photo="a") and r.saved_to == "" and new_report.problems

@@ -174,6 +174,15 @@ def zones(a, b):
     return out
 
 
+AREAS = ("top left", "top", "top right", "left", "center", "right", "bottom left", "bottom", "bottom right")
+
+
+def area_brightness(rgb):
+    """L of the picture's nine areas, three by three, in the order of AREAS."""
+    light = grid_lab(rgb, 96, 96)[..., 0]
+    return light.reshape(3, 32, 3, 32).mean((1, 3)).ravel()
+
+
 def bands(rgb, levels=3):
     """RMS energy of successive fine-to-coarse detail bands of luminance."""
     y = lab(rgb)[..., 0]

@@ -32,10 +32,16 @@ WAIT = 140          # KoboldCpp gives up on a tool after 180 seconds
 
 
 # the report's columns
-PHOTO, TAKEN, RESULT, CHECK, NOTE = "Photo", "Taken", "Result", "Check this one", "Note"
+RUN, PHOTO, FOLDER, TAKEN, RESULT = "Run", "Photo", "Folder", "Taken", "Result"
+CHECK, LIGHTEN, DARKEN = "Check this one", "Areas to lighten", "Areas to darken"
 BEFORE, AUTOMATIC, FINAL, CHANGES = "Difference before", "Difference, automatic match", "Difference, final", "Changes by the AI"
-HIGHLIGHTS, FRAMING, SHARPNESS, NAME = "Highlights brightness", "Framing", "Fine sharpness %", "Edit name"
-COLUMNS = (PHOTO, TAKEN, RESULT, CHECK, BEFORE, AUTOMATIC, FINAL, CHANGES, HIGHLIGHTS, FRAMING, SHARPNESS, NAME, NOTE)
+WORST, BRIGHTNESS, SHADOWS, MIDTONES, HIGHLIGHTS = ("Difference, worst 5%", "Brightness", "Shadows brightness", "Midtones brightness",
+                                                    "Highlights brightness")
+GREEN_RED, BLUE_YELLOW, COLORFUL = "Green to red", "Blue to yellow", "Colorfulness"
+FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE = "Framing", "Fine sharpness %", "ISO", "Exposure set", "Denoise set"
+NAME, NOTE = "Edit name", "Note"
+COLUMNS = (RUN, PHOTO, FOLDER, TAKEN, RESULT, CHECK, LIGHTEN, DARKEN, BEFORE, AUTOMATIC, FINAL, WORST, CHANGES, BRIGHTNESS, SHADOWS,
+           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, NAME, NOTE)
 ACCEPTABLE = 5       # an average difference above this is worth a look
 SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
 
@@ -88,7 +94,8 @@ class App:
         self.queue = [(dng, jpg) for dng, jpg, _ in sel.ready]
         self.blocked = list(sel.permission)
         self.pos = -1
-        self.start_report(sel)
+        self.run = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.report_file = Report(os.path.join(self.data, f"{APP_NAME} report.csv"), COLUMNS, (RUN, FOLDER, PHOTO), self.log)
         if sel.replace:
             self.allow_blocked()
         names = lambda l: [sel.name(x) for x in l[:15]]
@@ -100,32 +107,29 @@ class App:
                 "next_step": ("Call ask_permission once, then next_photo." if self.blocked else
                               "Call next_photo." if self.queue else "Nothing to do. Tell the user.")}
 
-    def start_report(self, sel):
-        """A new report with a line for every photo in the selection, so that none goes missing without a reason."""
-        self.report_file = Report(os.path.join(self.data, "reports"), APP_NAME, COLUMNS, self.log)
-        for dngs, result in (([p[0] for p in sel.ready], "Not reached"), ([p[0] for p in sel.permission], "Left alone: needs permission"),
-                             (sel.matched, "Left alone: matched before"), (sel.later, "Left for another run"),
-                             (sel.alone, "Can't be matched: no JPG"), (sel.unclear, "Can't be matched: several files with this name"),
-                             (sel.undated, "Left out: no capture date")):
-            for dng in dngs:
-                self.report_file.set(dng, **{PHOTO: sel.name(dng), TAKEN: selection.capture_time(dng), RESULT: result})
-        if self.queue or self.blocked:
-            self.report_file.save()
-
-    def note_result(self, result, m=None, note="", name=""):
-        """Put what happened to the current photo in the report."""
-        cells = {RESULT: result, NOTE: note, NAME: name}
+    def note_result(self, result, m=None, note="", name="", dng=""):
+        """Add what happened to a photo (the current one, unless dng is given) to the report."""
+        dng = dng or self.queue[self.pos][0]
+        taken, iso = selection.exif(dng)
+        cells = {RUN: self.run, PHOTO: os.path.basename(dng), FOLDER: os.path.dirname(dng), TAKEN: taken, ISO: iso, RESULT: result, NOTE: note,
+                 NAME: name}
         if m:
             why = []
             if m.score["average"] > ACCEPTABLE:
                 why.append("the colors differ")
             if m.similarity < SAME_SCENE:
                 why.append("the framing doesn't line up")
-            cells.update({BEFORE: m.score_before["average"], AUTOMATIC: m.automatic, FINAL: m.score["average"], CHANGES: m.changes,
-                          HIGHLIGHTS: m.zones.get("highlights", {}).get("brightness", ""), FRAMING: round(m.similarity, 2),
-                          SHARPNESS: m.sharpness or "", CHECK: "Yes: " + ", ".join(why) if why else ""})
-        self.report_file.set(self.queue[self.pos][0], **cells)
-        self.report_file.save()
+            zone = lambda z: m.zones.get(z, {}).get("brightness", "")
+            areas = m.area_exposure() if m.similarity >= SAME_SCENE else {}
+            told = lambda sign: "; ".join(f"{a} {e:+.2f} EV" for a, e in areas.items() if e * sign > 0)
+            colorful = sum(z["colorfulness"] * z["share_percent"] for z in m.zones.values()) / sum(z["share_percent"] for z in m.zones.values())
+            cells.update({CHECK: "Yes: " + ", ".join(why) if why else "", LIGHTEN: told(1), DARKEN: told(-1),
+                          BEFORE: m.score_before["average"], AUTOMATIC: m.automatic, FINAL: m.score["average"], WORST: m.score["worst_5_percent"],
+                          CHANGES: m.changes, BRIGHTNESS: m.score["brightness"], SHADOWS: zone("shadows"), MIDTONES: zone("midtones"),
+                          HIGHLIGHTS: zone("highlights"), GREEN_RED: m.score["green_red"], BLUE_YELLOW: m.score["blue_yellow"],
+                          COLORFUL: round(colorful, 1), FRAMING: round(m.similarity, 2), SHARPNESS: m.sharpness or "",
+                          EXPOSURE: round(m.values["exposure"], 2), DENOISE: round(m.values["denoise"], 2)})
+        self.report_file.add(**cells)
 
     def ask_permission(self):
         if not getattr(self, "blocked", None):
@@ -137,6 +141,8 @@ class App:
                         "Yes = replace them.   No = leave these photos alone.", APP_NAME, WAIT)
         if not ok:
             n = len(self.blocked)
+            for dng, _, why in self.blocked:
+                self.note_result("Left alone: edited before", note=why, dng=dng)
             self.blocked = []
             return {"result": f"The user did not allow it. {n} photos stay untouched. Do not ask again."}
         n = self.allow_blocked()
@@ -147,12 +153,9 @@ class App:
         as --replace-existing-edits. Returns how many."""
         for dng, jpg, _ in self.blocked:
             self.allowed[dng] = self.fingerprint(dng)
-            self.report_file.set(dng, **{RESULT: "Not reached"})
             self.queue.append((dng, jpg))
         n = len(self.blocked)
         self.blocked = []
-        if n:
-            self.report_file.save()
         return n
 
     @staticmethod
@@ -199,7 +202,7 @@ class App:
             self.pos += 1
         if self.pos >= len(self.queue):
             return {"finished": True, "saved": len(self.result["saved"]), "skipped": self.result["skipped"],
-                    "report": self.report_file.path,
+                    "report": self.report_file.saved_to,
                     "next_step": "All photos are done. Give the user a short summary and the report's path."}
         dng, _ = self.queue[self.pos]
         ok, why = self.permitted(dng)
@@ -444,8 +447,10 @@ def run_without_ai(app):
         weak = "  <- check this one" if m.score["average"] > ACCEPTABLE else ""
         say(f"{where}: {result}, difference {m.score_before['average']} -> {m.score['average']}{weak}")
     say(f"Saved {len(app.result['saved'])}, skipped or failed {len(app.result['skipped'])}.")
-    if total:
-        note(f"Report: {app.report_file.path}")
+    if app.report_file.saved_to:
+        note(f"Report: {app.report_file.saved_to}")
+        if app.report_file.saved_to != app.report_file.path:
+            note("The usual report couldn't be written, probably because it is open in Excel. The next run adds these lines to it.")
     return EXIT_FAILED if app.failed else EXIT_OK
 
 
