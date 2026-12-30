@@ -213,7 +213,8 @@ def test_replacing_existing_edits_is_a_choice(options):
 def test_command_line_rules():
     with open(SCRIPT, encoding="utf-8") as fh:
         source = fh.read()
-    assert re.findall(r'add_argument\("(--[\w-]+)"', source)[0] == "--working-folder-path"
+    assert re.findall(r'add_argument\("(--[\w-]+)"', source)[:4] == [   # a script launcher shows them in this order
+        "--preview", "--working-folder-path", "--photo-folder-path", "--darktable-mcp-file-path"]
     assert app_base.unwritten_choices(SCRIPT) == []
     assert launcher.version_problems(launcher.APP_VERSION, launcher.APP_UPDATED, launcher.APP_PAGE_URL) == []
     r = run("--help")

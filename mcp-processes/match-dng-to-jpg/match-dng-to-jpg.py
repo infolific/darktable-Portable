@@ -125,6 +125,10 @@ def make_parser() -> ArgumentParser:
                                                   "Shows a preview unless --preview FALSE is given.",
                             epilog="Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.\n"
                                    + brand_line())
+    parser.add_argument("--preview", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="TRUE: list what would happen to each photo, and who made the edits it already has. "
+                             "Nothing is changed or started\n"
+                             "FALSE: edit the photos")
     parser.add_argument("--working-folder-path", metavar="FOLDER",
                         help="needed: the folder for everything written except the edits: the record of edits made, "
                              "backups of replaced XMP files, logs, settings and temporary files. Created if it isn't "
@@ -133,6 +137,8 @@ def make_parser() -> ArgumentParser:
     parser.add_argument("--photo-folder-path", metavar="FOLDER",
                         help="needed: the folder with the DNGs and their JPGs. Each edit is saved beside its DNG, as "
                              "<name>.dng.xmp")
+    parser.add_argument("--darktable-mcp-file-path", metavar="FILE",
+                        help="needed to edit: darktable-mcp.exe, in the App\\darktable\\bin folder of darktable Portable")
     parser.add_argument("--include-subfolders", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also match the photos in the photo folder's subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
@@ -148,16 +154,13 @@ def make_parser() -> ArgumentParser:
                         help="only photos taken on or before this day, YYYY-MM-DD (blank: no end)")
     parser.add_argument("--maximum-photos", metavar="COUNT", type=number(1, 1000000, int),
                         help="edit at most this many photos, in the order of their names (blank: all)")
-    parser.add_argument("--preview", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
-                        help="TRUE: list what would happen to each photo, and who made the edits it already has. "
-                             "Nothing is changed or started\n"
-                             "FALSE: edit the photos")
     parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: the AI looks at each match before saving it, and can adjust it\n"
                              "FALSE: save each match as measured, without KoboldCpp or a model. Photos whose framing "
                              "doesn't fit their JPG are skipped")
-    parser.add_argument("--darktable-mcp-file-path", metavar="FILE",
-                        help="needed to edit: darktable-mcp.exe, in the App\\darktable\\bin folder of darktable Portable")
+    parser.add_argument("--start-koboldcpp", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="with the AI, FALSE: only check the paths and write mcp.json and agent-session.json to "
+                             "the working folder")
     parser.add_argument("--koboldcpp-file-path", metavar="FILE", help="needed to use the AI: koboldcpp.exe")
     parser.add_argument("--model-file-path", metavar="FILE",
                         help="needed to use the AI: the language model (.gguf). Its file name becomes part of each edit's name")
@@ -168,9 +171,6 @@ def make_parser() -> ArgumentParser:
                              "runs out")
     parser.add_argument("--port", metavar="PORT", type=number(1, 65535, int), default=5001,
                         help="KoboldCpp's port on this computer")
-    parser.add_argument("--start-koboldcpp", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
-                        help="with the AI, FALSE: only check the paths and write mcp.json and agent-session.json to "
-                             "the working folder")
     return parser
 
 

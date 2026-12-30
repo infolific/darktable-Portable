@@ -40,31 +40,31 @@ Try it on a copy of a few photos first. Don't have the same photos open in
 darktable while it runs.
 
 OPTIONS (--help lists them too)
-  --photo-folder-path          needed: the folder with the DNGs and JPGs
-  --darktable-mcp-file-path    needed to edit: darktable-mcp.exe
-  --koboldcpp-file-path        needed to use the AI: koboldcpp.exe
-  --model-file-path            needed to use the AI: the language model (.gguf)
-  --vision-model-file-path     needed to use the AI: its vision part
-                               (mmproj-....gguf)
-  --working-folder-path        needed: the folder for everything it writes
-                               except the edits, created if it isn't there
   --preview                    TRUE (the default): only list what would happen
                                FALSE: edit the photos
-  --use-ai                     TRUE (the default): the AI checks each match
-                               FALSE: save each match as measured
-  --start-date, --end-date     only photos taken from and up to these days, both
-                               included, as YYYY-MM-DD. For one day, give it twice
-  --maximum-photos             edit at most this many photos
+  --working-folder-path        needed: the folder for everything it writes
+                               except the edits, created if it isn't there
+  --photo-folder-path          needed: the folder with the DNGs and JPGs
+  --darktable-mcp-file-path    needed to edit: darktable-mcp.exe
   --include-subfolders         TRUE: also the photo folder's subfolders
   --redo-matched               TRUE: also redo photos matched before
   --replace-existing-edits     for photos edited by hand, or by something unknown:
                                FALSE (the default): ask during the run
                                TRUE: replace those edits without asking. The old
                                XMP files are kept in xmp-backups
-  --context-size               KoboldCpp's context size (40960)
-  --port                       KoboldCpp's port (5001)
+  --start-date, --end-date     only photos taken from and up to these days, both
+                               included, as YYYY-MM-DD. For one day, give it twice
+  --maximum-photos             edit at most this many photos
+  --use-ai                     TRUE (the default): the AI checks each match
+                               FALSE: save each match as measured
   --start-koboldcpp            with the AI, FALSE: only check the paths and write the
                                settings files
+  --koboldcpp-file-path        needed to use the AI: koboldcpp.exe
+  --model-file-path            needed to use the AI: the language model (.gguf)
+  --vision-model-file-path     needed to use the AI: its vision part
+                               (mmproj-....gguf)
+  --context-size               KoboldCpp's context size (40960)
+  --port                       KoboldCpp's port (5001)
 
 CHOOSING PHOTOS
 - The dates are compared with the capture date in the DNG's EXIF data, by the
