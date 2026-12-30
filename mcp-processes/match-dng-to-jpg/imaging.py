@@ -79,10 +79,14 @@ def _sample(img, cx, cy, w, h, angle, outw, outh):
             + (img[y0 + 1, x0] * (1 - fx) + img[y0 + 1, x0 + 1] * fx) * fy)
 
 
+SPILL = 0.006   # how far the JPG may reach past the DNG's frame: darktable trims a few pixels that the phone keeps
+
+
 def align(raw_rgb, jpg_rgb):
     """Find which part of the full DNG frame the JPG shows.
 
-    Returns (left, top, right, bottom, angle, similarity); edges are fractions of the frame."""
+    Returns (left, top, right, bottom, angle, similarity); edges are fractions of the frame, and may lie up to SPILL
+    outside it."""
     H, W = raw_rgb.shape[:2]
     jh, jw = jpg_rgb.shape[:2]
     # height fraction = width fraction * ratio, assuming square pixels
@@ -96,8 +100,7 @@ def align(raw_rgb, jpg_rgb):
         def score(p):
             cx, cy, s, ang = p
             ow, oh = max(8, round(s * W * scale)), max(8, round(s * ratio * H * scale))
-            if s > 1.001 or s * ratio > 1.001 or cx - s / 2 < -0.002 or cx + s / 2 > 1.002 \
-                    or cy - s * ratio / 2 < -0.002 or cy + s * ratio / 2 > 1.002:
+            if min(cx - s / 2, cy - s * ratio / 2) < -SPILL or max(cx + s / 2, cy + s * ratio / 2) > 1 + SPILL:
                 return -1.0
             key = (ow, oh)
             if key not in cache:
@@ -132,8 +135,7 @@ def align(raw_rgb, jpg_rgb):
     best, bs = fit(256, tuple(coarse[0][0]), (0.008, 0.008, 0.008, 0.4))
     best, bs = fit(700, tuple(best), (0.003, 0.003, 0.003, 0.2))
     cx, cy, s, ang = best
-    box = (max(0.0, cx - s / 2), max(0.0, cy - s * ratio / 2),
-           min(1.0, cx + s / 2), min(1.0, cy + s * ratio / 2))
+    box = (cx - s / 2, cy - s * ratio / 2, cx + s / 2, cy + s * ratio / 2)
     return (*map(float, box), float(ang), float(bs))
 
 
