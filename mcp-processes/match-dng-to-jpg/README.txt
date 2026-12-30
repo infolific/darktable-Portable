@@ -9,10 +9,12 @@ INSTALL
 Unzip the whole mcp-processes folder anywhere. It has its own Python.
 
 USE
-1. Run match-dng-to-jpg.cmd with your paths. No path is built in or remembered.
-   This shows a preview: what would happen to each photo, and nothing is changed.
+1. Run match-dng-to-jpg.py with your paths, from a script launcher or a Command
+   Prompt. No path is built in or remembered. This shows a preview: what would
+   happen to each photo, and nothing is changed. In a Command Prompt opened in the
+   mcp-processes folder:
 
-   match-dng-to-jpg.cmd ^
+   python\python.exe match-dng-to-jpg\match-dng-to-jpg.py ^
      --photo-folder-path "D:\Photos\2026-12" ^
      --working-folder-path "D:\Data\Match DNG to JPG" ^
      --darktable-mcp-file-path "D:\darktablePortable\App\darktable\bin\darktable-mcp.exe" ^
@@ -23,11 +25,9 @@ USE
    Only the first two are needed for a preview. Without the AI, the last three
    are never needed.
 
-   Don't end a quoted path with a backslash. To reuse the command, save it as a
-   .cmd file of your own (starting with "call" and the full path of
-   match-dng-to-jpg.cmd).
-   From a script launcher, run match-dng-to-jpg.py instead, with any Python 3.8
-   or later. It has the same options, and KoboldCpp opens in a window of its own.
+   Don't end a quoted path with a backslash. Any Python 3.8 or later can run the
+   script: the matching itself uses the package's own Python. From a script
+   launcher, KoboldCpp opens in a window of its own.
 2. When the list is right, add --preview FALSE and run it again.
 3. Wait for the model to load. In the agent window, type: Start
    With --use-ai FALSE there is no model and nothing to type.

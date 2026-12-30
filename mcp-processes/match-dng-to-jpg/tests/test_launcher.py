@@ -224,7 +224,7 @@ def test_no_path_is_built_in():
     for folder, dirs, files in os.walk(os.path.dirname(PROCESS)):
         dirs[:] = [d for d in dirs if d not in ("tests", "python", "__pycache__")]
         for name in files:
-            if name.endswith((".py", ".cmd")):
+            if name.endswith(".py"):
                 with open(os.path.join(folder, name), encoding="utf-8") as fh:
                     found = re.findall(r'[A-Z]:\\(?!Photos\b|\\Photos\b)[^"\s]+', fh.read())
                 assert not found, (name, found)

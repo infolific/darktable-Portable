@@ -18,7 +18,6 @@ Usage
   python match-dng-to-jpg.py --photo-folder-path FOLDER --working-folder-path FOLDER [options]
   python match-dng-to-jpg.py --preview FALSE --koboldcpp-file-path FILE --model-file-path FILE --vision-model-file-path FILE
       --darktable-mcp-file-path FILE --photo-folder-path FOLDER --working-folder-path FOLDER [options]
-  match-dng-to-jpg.cmd takes the same options and runs this script with the package's own Python.
 
   --help lists every option. No path is built in, guessed or remembered: a run names the ones it still needs.
 
@@ -43,7 +42,7 @@ from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.3.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "1.3.1"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-30"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 

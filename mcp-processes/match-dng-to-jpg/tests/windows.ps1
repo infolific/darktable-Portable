@@ -1,4 +1,4 @@
-# Runs the package through match-dng-to-jpg.cmd, with the real darktable 5.8 for Windows.
+# Runs the package with its own Python and the real darktable 5.8 for Windows.
 param([string]$Zip, [string]$Photos, [string]$Kobold)
 $ErrorActionPreference = "Stop"
 $w = Join-Path $env:RUNNER_TEMP "match test"; New-Item -ItemType Directory -Force $w | Out-Null
@@ -13,13 +13,13 @@ $app = Join-Path $w "mcp-processes\match-dng-to-jpg"; $py = Join-Path $w "mcp-pr
 # a "file" option only has to name a file here: KoboldCpp isn't started
 $photosHere = Join-Path $w "my photos"; New-Item -ItemType Directory -Force $photosHere | Out-Null
 "PXL_1.RAW-01.COVER.jpg", "PXL_1.RAW-02.ORIGINAL.dng" | ForEach-Object { New-Item -ItemType File (Join-Path $photosHere $_) | Out-Null }
-$cmd = Join-Path $app "match-dng-to-jpg.cmd"; $data = Join-Path $w "data & settings"
-& $cmd --working-folder-path $data --photo-folder-path $photosHere --darktable-mcp-file-path $mcp --koboldcpp-file-path $py --model-file-path $py --vision-model-file-path $py --preview FALSE --start-koboldcpp FALSE
-if ($LASTEXITCODE) { throw "match-dng-to-jpg.cmd failed" }
+$script = Join-Path $app "match-dng-to-jpg.py"; $data = Join-Path $w "data & settings"
+& $py $script --working-folder-path $data --photo-folder-path $photosHere --darktable-mcp-file-path $mcp --koboldcpp-file-path $py --model-file-path $py --vision-model-file-path $py --preview FALSE --start-koboldcpp FALSE
+if ($LASTEXITCODE) { throw "match-dng-to-jpg.py failed" }
 $given = (Get-Content -Raw (Join-Path $data "mcp.json") | ConvertFrom-Json).mcpServers."match-dng-to-jpg"
 if ((Resolve-Path $given.command).Path -ne (Resolve-Path $py).Path) { throw "not the package's Python: $($given.command)" }
 foreach ($a in "--working-folder-path=$data", "--photo-folder-path=$photosHere", "--darktable-mcp-file-path=$mcp") { if ($given.args -notcontains $a) { throw "mcp.json lacks $a" } }
-& $cmd --photo-folder-path $photosHere; if ($LASTEXITCODE -ne 2) { throw "missing options: exit code $LASTEXITCODE, not 2" }
+& $py $script --photo-folder-path $photosHere; if ($LASTEXITCODE -ne 2) { throw "missing options: exit code $LASTEXITCODE, not 2" }
 $env:PYTHONUTF8 = "1"
 $here = $PSScriptRoot
 Copy-Item "$here\*.py" (New-Item -ItemType Directory -Force (Join-Path $app "tests"))
