@@ -179,12 +179,24 @@ class Match:
                     l, t, r, b, _, self.similarity = alt
                     geo = geo + [rot]
                     break
-        if max(l, t, 1 - r, 1 - b) > 0.002:
+        l, t, r, b = self._trim_jpg(l, t, r, b)
+        if max(l, t, 1 - r, 1 - b) > 0.0005:
             geo.append({"operation": "crop", "params": {"cx": l, "cy": t, "cw": r, "ch": b, "ratio_n": 0, "ratio_d": 0}})
         self.geometry = geo
         self.crop = (l, t, r, b)
         if self.similarity < 0.5:
             self.warnings.append("The DNG and JPG don't line up well. They may be different frames or crops, so check the framing.")
+
+    def _trim_jpg(self, l, t, r, b):
+        """The box inside the DNG's frame. Where the JPG reaches past the frame, cut that edge off the JPG, so both show
+        exactly the same area: a shift of a few pixels already counts as a color difference along every edge."""
+        w, h = r - l, b - t
+        box = (max(0.0, l), max(0.0, t), min(1.0, r), min(1.0, b))
+        W, H = self.jpg_full.size
+        cut = (round((box[0] - l) / w * W), round((box[1] - t) / h * H), round((box[2] - l) / w * W), round((box[3] - t) / h * H))
+        if cut != (0, 0, W, H):
+            self.jpg_full = self.jpg_full.crop(cut)
+        return box
 
     # ---- tone and colour
     def _residual(self, img, target_lab, v):
