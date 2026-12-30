@@ -19,8 +19,9 @@ FILES = {"--darktable-mcp-file-path": "dark table/darktable-mcp.exe", "--koboldc
 
 
 def run(*args):
+    """Output is read in the computer's own encoding, which is what a redirected script writes on Windows."""
     return subprocess.run([sys.executable, SCRIPT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          encoding="utf-8", timeout=60)
+                          universal_newlines=True, timeout=60)
 
 
 PATHS = ("--working-folder-path", "--photo-folder-path", *FILES)
