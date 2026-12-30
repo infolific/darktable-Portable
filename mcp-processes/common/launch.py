@@ -12,7 +12,7 @@ BUNDLED_PYTHON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 
 def checked_paths(parser, args, required: dict) -> dict:
     """The full path of each required option, as {option: path}. required maps an option (--photo-folder-path) to
-    "file" or "folder". An option left out, or a quotation mark in a path, is a command-line mistake; a path with
+    "file", "folder" or "new folder" (created later if it isn't there). An option left out, or a quotation mark in a path, is a command-line mistake; a path with
     nothing there ends the run with exit code 1."""
     given = {option: getattr(args, option[2:].replace("-", "_")) for option in required}
     missing = [option for option, path in given.items() if not path]
@@ -22,6 +22,8 @@ def checked_paths(parser, args, required: dict) -> dict:
         check_quotes(parser, "--" + option.replace("_", "-"), path)
     paths = {option: os.path.abspath(path) for option, path in given.items()}
     for option, path in paths.items():
+        if required[option] == "new folder":
+            continue
         if not (os.path.isdir if required[option] == "folder" else os.path.isfile)(path):
             fail(f"there is no {required[option]} at {path} ({option})")
     return paths

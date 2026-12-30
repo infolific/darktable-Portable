@@ -107,6 +107,29 @@ def test_koboldcpp_is_started_with_the_paths(options):
     assert given["--mcpfile"] == os.path.join(work, "mcp.json")
 
 
+def test_every_missing_path_is_named(options):
+    """Left out, or passed blank as a script launcher does for an empty box."""
+    for args in ([], [x for option in options for x in (option, "")]):
+        r = run(*args)
+        assert r.returncode == 2 and all(option in r.stderr for option in options), r.stderr
+
+
+def test_working_folder_is_needed(options):
+    r = run(*flat({k: v for k, v in options.items() if k != "--working-folder-path"}))
+    assert r.returncode == 2 and "needed: --working-folder-path\n" in r.stderr
+
+
+@pytest.mark.skipif(os.name != "nt", reason="consoles are Windows's")
+def test_koboldcpp_gets_a_console_when_output_is_captured(tmp_path):
+    """A script launcher runs the script with its output in a pipe, but the agent needs a console to type in."""
+    child = "import sys; open('seen.txt', 'w').write(f'{sys.stdin.isatty()} {sys.stdout.isatty()}')"
+    code = f"import sys, koboldcpp; sys.exit(koboldcpp.run([sys.executable, '-c', {child!r}], {str(tmp_path)!r}))"
+    r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(app_base.__file__), stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "seen.txt").read_text() == "True True"
+
+
 @pytest.mark.parametrize("option", ["--photo-folder-path", *FILES])
 def test_needed_paths(options, option):
     r = run(*flat({k: v for k, v in options.items() if k != option}))

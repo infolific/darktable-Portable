@@ -19,8 +19,9 @@ USE
 
    Don't end a quoted path with a backslash. To reuse the command, save it as a
    .cmd file of your own (starting with "call" and the full path of
-   match-dng-to-jpg.cmd). A script launcher can run match_dng_to_jpg.py itself,
-   with any Python 3.8 or later.
+   match-dng-to-jpg.cmd).
+   From a script launcher, run match_dng_to_jpg.py instead, with any Python 3.8
+   or later. It has the same options, and KoboldCpp opens in a window of its own.
 2. Wait for the model to load. In the agent window, type: Start
 3. If photos have manual or unknown darktable edits, a Yes/No window asks before
    they are replaced. Only you can answer it, and no answer counts as No.
@@ -35,8 +36,8 @@ OPTIONS (--help lists them too)
   --koboldcpp-file-path        needed: koboldcpp.exe
   --model-file-path            needed: the language model (.gguf)
   --vision-model-file-path     needed: its vision part (mmproj-....gguf)
-  --working-folder-path        everything it writes except the edits
-                               (blank: this folder)
+  --working-folder-path        needed: the folder for everything it writes
+                               except the edits, created if it isn't there
   --include-subfolders         TRUE: also the photo folder's subfolders
   --redo-matched               TRUE: also redo photos matched before
   --context-size               KoboldCpp's context size (40960)

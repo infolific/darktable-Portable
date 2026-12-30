@@ -16,7 +16,7 @@ Usage
       --darktable-mcp-file-path FILE --photo-folder-path FOLDER --working-folder-path FOLDER [options]
   match-dng-to-jpg.cmd takes the same options and runs this script with the package's own Python.
 
-  --help lists every option. No path is built in or remembered.
+  --help lists every option. Every path is needed: none is built in, guessed or remembered.
 
   Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.
 """
@@ -30,9 +30,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "common"))
 import koboldcpp  # noqa: E402
-from app_base import (ArgumentParser, EXIT_OK, default_working_folder, fail, note, number,  # noqa: E402
+from app_base import (ArgumentParser, EXIT_OK, fail, note, number,  # noqa: E402
                       setup_working_folder, tolerant_output, yes_no)
-from launch import check_quotes, checked_paths, python_for  # noqa: E402
+from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
@@ -120,10 +120,10 @@ def make_parser() -> ArgumentParser:
                             epilog="Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.\n"
                                    + brand_line())
     parser.add_argument("--working-folder-path", metavar="FOLDER",
-                        help="everything written except the edits: the record of edits made, backups of replaced XMP "
-                             "files, logs, settings and temporary files, created if needed. Use the same folder every "
-                             "time: without its record, earlier matches count as manual edits "
-                             f"(blank: {default_working_folder()})".replace("%", "%%"))
+                        help="needed: the folder for everything written except the edits: the record of edits made, "
+                             "backups of replaced XMP files, logs, settings and temporary files. Created if it isn't "
+                             "there. Use the same one every time: without its record, earlier matches count as "
+                             "manual edits")
     parser.add_argument("--photo-folder-path", metavar="FOLDER",
                         help="needed: the folder with the DNGs and their JPGs. Each edit is saved beside its DNG, as "
                              "<name>.dng.xmp")
@@ -165,16 +165,13 @@ def main():
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
-    check_quotes(parser, "--working-folder-path", args.working_folder_path)
     paths = checked_paths(parser, args, {
-        "--photo-folder-path": "folder", "--darktable-mcp-file-path": "file", "--koboldcpp-file-path": "file",
-        "--model-file-path": "file", "--vision-model-file-path": "file"})
+        "--working-folder-path": "new folder", "--photo-folder-path": "folder", "--darktable-mcp-file-path": "file",
+        "--koboldcpp-file-path": "file", "--model-file-path": "file", "--vision-model-file-path": "file"})
     try:
-        folder = setup_working_folder(args.working_folder_path or default_working_folder())
+        folder = setup_working_folder(paths["--working-folder-path"])
     except OSError as exc:
-        if args.working_folder_path:
-            parser.error(f"cannot use {args.working_folder_path} as the working folder ({exc})")
-        fail(f"cannot write to {default_working_folder()} ({exc}). Choose a folder with --working-folder-path")
+        parser.error(f"cannot use {args.working_folder_path} as the working folder ({exc})")
     try:
         settings = koboldcpp.write_settings(folder, APP_ID, server_command(paths, folder, args), PROMPT, TOOL_NAMES)
     except OSError as exc:

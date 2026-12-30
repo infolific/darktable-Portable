@@ -26,7 +26,7 @@ Jobs that an AI agent does with darktable's MCP server (`darktable-mcp.exe`, dar
 ## Adding a process
 
 1. Make `<process>/` with a launching script, `server.py`, a `.cmd`, `README.txt` and `tests/`, starting from `match-dng-to-jpg/`. The zip picks up every file git tracks, so the build needs no change.
-2. Follow app-templates' `shared/RULES.md` and `command-line/RULES.md`. `--working-folder-path` comes first, every input and output path is an option (`-file-path`, `-folder-path`), and no path is built in or remembered.
+2. Follow app-templates' `shared/RULES.md` and `command-line/RULES.md`. `--working-folder-path` comes first, every input and output path is an option (`-file-path`, `-folder-path`), and no path is built in or remembered. Unlike in app-templates, a blank `--working-folder-path` is a mistake, not the script's folder: a process stops with exit code 2 and names every path that is missing.
 3. Keep what only that process does in its folder. Move code to `common/` when a second process needs it.
 4. Add it to the table above and its darktable checks to `.github/workflows/mcp-processes.yml`.
 
