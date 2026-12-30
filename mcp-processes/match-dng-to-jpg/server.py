@@ -16,56 +16,34 @@ import darktable  # noqa: E402
 import imaging  # noqa: E402
 import match_dng_to_jpg as launcher  # noqa: E402
 import matcher  # noqa: E402
+import selection  # noqa: E402
 import sidecar  # noqa: E402
-from app_base import ArgumentParser, setup_working_folder, yes_no  # noqa: E402
+from app_base import (ArgumentParser, EXIT_FAILED, EXIT_OK, note, number, say, setup_working_folder,  # noqa: E402
+                      tolerant_output, yes_no)
 from launch import checked_paths  # noqa: E402
 from mcp_stdio import serve  # noqa: E402
 from permission import ask_person  # noqa: E402
+from report import Report  # noqa: E402
 
 APP_NAME = launcher.APP_NAME
 
 WAIT = 140          # KoboldCpp gives up on a tool after 180 seconds
-JPG = (".jpg", ".jpeg")
 
 
-def key(name):
-    """PXL_1.RAW-01.COVER.jpg and PXL_1.RAW-02.ORIGINAL.dng share the part before the first dot."""
-    return name.split(".")[0].lower()
-
-
-def find_pairs(folder, recursive):
-    pairs, alone, unclear = [], [], []
-    for root, dirs, files in os.walk(folder):
-        dirs.sort()
-        if not recursive:
-            dirs[:] = []
-        jpgs = {}
-        for f in files:
-            if f.lower().endswith(JPG):
-                jpgs.setdefault(key(f), []).append(f)
-        dngs = {}
-        for f in sorted(files):
-            if f.lower().endswith(".dng"):
-                dngs.setdefault(key(f), []).append(f)
-        for k, ds in dngs.items():
-            js = jpgs.get(k, [])
-            if len(js) > 1:
-                js = [j for j in js if ".cover." in j.lower()] or js
-            if len(ds) > 1:
-                ds = [d for d in ds if ".original." in d.lower()] or ds
-            if not js:
-                alone += [os.path.join(root, d) for d in ds]
-            elif len(js) > 1 or len(ds) > 1:
-                unclear += [os.path.join(root, d) for d in ds]
-            else:
-                pairs.append((os.path.join(root, ds[0]), os.path.join(root, js[0])))
-    return pairs, alone, unclear
+# the report's columns
+PHOTO, TAKEN, RESULT, CHECK, NOTE = "Photo", "Taken", "Result", "Check this one", "Note"
+BEFORE, AUTOMATIC, FINAL, CHANGES = "Difference before", "Difference, automatic match", "Difference, final", "Changes by the AI"
+HIGHLIGHTS, FRAMING, SHARPNESS, NAME = "Highlights brightness", "Framing", "Fine sharpness %", "Edit name"
+COLUMNS = (PHOTO, TAKEN, RESULT, CHECK, BEFORE, AUTOMATIC, FINAL, CHANGES, HIGHLIGHTS, FRAMING, SHARPNESS, NAME, NOTE)
+ACCEPTABLE = 5       # an average difference above this is worth a look
+SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
 
 
 class App:
-    def __init__(self, exe, data, workers, folder, recursive=False, redo=False, model="AI"):
+    def __init__(self, exe, data, workers, folder, model="AI", **choices):
+        """choices are Selection's: recursive, redo, start, end and limit."""
         self.model = model
-        self.folder, self.recursive, self.redo = folder, recursive, redo
+        self.folder, self.choices = folder, choices
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
         sessions = os.path.join(data, "tmp")
@@ -81,7 +59,7 @@ class App:
         self.jobs = {}
         self.pool = cf.ThreadPoolExecutor(1)
         self.stopping = False
-        self.status = ""
+        self.failed = 0
         self.result = {"saved": [], "skipped": []}
 
     def log(self, s):
@@ -100,30 +78,51 @@ class App:
 
     # ---- folder
     def start_folder(self):
-        folder = self.folder
         for j in self.jobs.values():
             j["cancel"] = True
         self.jobs = {}
         self.allowed = {}
         self.result = {"saved": [], "skipped": []}
-        pairs, alone, unclear = find_pairs(folder, self.recursive)
-        self.queue, self.blocked, done = [], [], 0
-        for dng, jpg in pairs:
-            kind, why = sidecar.classify(dng, self.ledger)
-            if kind == "tool" and not self.redo:
-                done += 1
-            elif kind in ("manual", "unknown"):
-                self.blocked.append((dng, jpg, kind, why))
-            else:
-                self.queue.append((dng, jpg))
+        sel = selection.Selection(self.folder, self.ledger, **self.choices)
+        self.queue = [(dng, jpg) for dng, jpg, _ in sel.ready]
+        self.blocked = list(sel.permission)
         self.pos = -1
-        names = lambda l: [os.path.relpath(x, folder) for x in l[:15]]
-        return {"folder": folder, "ready_to_match": len(self.queue), "already_matched_by_this_tool": done,
-                "need_the_users_permission": [f"{os.path.relpath(b[0], folder)}: {b[3]}" for b in self.blocked[:15]],
-                "need_permission_count": len(self.blocked), "dng_without_jpg": names(alone), "dng_without_jpg_count": len(alone),
-                "unclear_pairs": names(unclear),
+        self.start_report(sel)
+        names = lambda l: [sel.name(x) for x in l[:15]]
+        return {"folder": self.folder, "ready_to_match": len(self.queue), "already_matched_by_this_tool": len(sel.matched),
+                "need_the_users_permission": [f"{sel.name(d)}: {why}" for d, _, why in self.blocked[:15]],
+                "need_permission_count": len(self.blocked), "dng_without_jpg": names(sel.alone), "dng_without_jpg_count": len(sel.alone),
+                "unclear_pairs": names(sel.unclear), "outside_the_users_dates": sel.outside,
+                "without_a_capture_date": names(sel.undated), "left_for_another_run_by_the_users_limit": len(sel.later),
                 "next_step": ("Call ask_permission once, then next_photo." if self.blocked else
                               "Call next_photo." if self.queue else "Nothing to do. Tell the user.")}
+
+    def start_report(self, sel):
+        """A new report with a line for every photo in the selection, so that none goes missing without a reason."""
+        self.report_file = Report(os.path.join(self.data, "reports"), APP_NAME, COLUMNS, self.log)
+        for dngs, result in (([p[0] for p in sel.ready], "Not reached"), ([p[0] for p in sel.permission], "Left alone: needs permission"),
+                             (sel.matched, "Left alone: matched before"), (sel.later, "Left for another run"),
+                             (sel.alone, "Can't be matched: no JPG"), (sel.unclear, "Can't be matched: several files with this name"),
+                             (sel.undated, "Left out: no capture date")):
+            for dng in dngs:
+                self.report_file.set(dng, **{PHOTO: sel.name(dng), TAKEN: selection.capture_time(dng), RESULT: result})
+        if self.queue or self.blocked:
+            self.report_file.save()
+
+    def note_result(self, result, m=None, note="", name=""):
+        """Put what happened to the current photo in the report."""
+        cells = {RESULT: result, NOTE: note, NAME: name}
+        if m:
+            why = []
+            if m.score["average"] > ACCEPTABLE:
+                why.append("the colors differ")
+            if m.similarity < SAME_SCENE:
+                why.append("the framing doesn't line up")
+            cells.update({BEFORE: m.score_before["average"], AUTOMATIC: m.automatic, FINAL: m.score["average"], CHANGES: m.changes,
+                          HIGHLIGHTS: m.zones.get("highlights", {}).get("brightness", ""), FRAMING: round(m.similarity, 2),
+                          SHARPNESS: m.sharpness or "", CHECK: "Yes: " + ", ".join(why) if why else ""})
+        self.report_file.set(self.queue[self.pos][0], **cells)
+        self.report_file.save()
 
     def ask_permission(self):
         if not getattr(self, "blocked", None):
@@ -137,8 +136,9 @@ class App:
             n = len(self.blocked)
             self.blocked = []
             return {"result": f"The user did not allow it. {n} photos stay untouched. Do not ask again."}
-        for dng, jpg, *_ in self.blocked:
+        for dng, jpg, _ in self.blocked:
             self.allowed[dng] = self.fingerprint(dng)
+            self.report_file.set(dng, **{RESULT: "Not reached"})
             self.queue.append((dng, jpg))
         n = len(self.blocked)
         self.blocked = []
@@ -188,11 +188,13 @@ class App:
             self.pos += 1
         if self.pos >= len(self.queue):
             return {"finished": True, "saved": len(self.result["saved"]), "skipped": self.result["skipped"],
-                    "next_step": "All photos are done. Give the user a short summary."}
+                    "report": self.report_file.path,
+                    "next_step": "All photos are done. Give the user a short summary and the report's path."}
         dng, _ = self.queue[self.pos]
         ok, why = self.permitted(dng)
         if not ok:
             self.mark("skipped", why)
+            self.note_result("Skipped", note=f"the XMP file changed since the folder was scanned ({why})")
             return {"photo": os.path.basename(dng), "result": f"Skipped: its sidecar changed since the folder was scanned ({why}).", "next_step": "Call next_photo."}
         j = self.job(self.pos)
         try:
@@ -202,8 +204,12 @@ class App:
         except Exception as e:
             self.log(f"failed {dng}: {traceback.format_exc()}")
             self.mark("skipped", f"error: {e}")
+            self.failed += 1
+            self.note_result("Failed", note=str(e))
             return {"photo": os.path.basename(dng), "result": f"Could not be matched: {e}", "next_step": "Call next_photo."}
-        return self.report(m, first=True)
+        if m.automatic is None:
+            m.automatic = m.score["average"]
+        return self.report(m)
 
     def queue_done(self, i):
         return any(x["index"] == i for k in self.result for x in self.result[k])
@@ -211,7 +217,7 @@ class App:
     def mark(self, what, note=""):
         self.result[what].append({"index": self.pos, "photo": os.path.basename(self.queue[self.pos][0]), "note": note})
 
-    def report(self, m, first=False):
+    def report(self, m):
         d = {"photo": os.path.basename(self.queue[self.pos][0]), "number": f"{self.pos + 1} of {len(self.queue)}",
              "difference_before": m.score_before["average"], "difference_now": m.score, "by_brightness": m.zones,
              "settings": {k: round(v, 3) for k, v in m.values.items()}, "framing_similarity": round(m.similarity, 2)}
@@ -250,6 +256,7 @@ class App:
             d, pic = self.report(m)
             d["result"] = f"Undone: that made the match worse ({score} to {worse})."
             return d, pic
+        m.changes += 1
         d, pic = self.report(m)
         d["result"] = f"Applied. Difference went from {score} to {m.score['average']}."
         return d, pic
@@ -262,11 +269,17 @@ class App:
         ok, why = self.permitted(dng)
         if not ok:
             self.mark("skipped", why)
+            self.note_result("Skipped", m, f"the XMP file changed while this was running ({why})")
             return {"result": f"Not saved: the sidecar changed while this was running ({why}).", "next_step": "Call next_photo."}
-        name, defaults = write_sidecar(self, dng, m)
+        try:
+            name, defaults = write_sidecar(self, dng, m)
+        except Exception as e:
+            self.note_result("Failed", m, f"not saved: {e}")
+            raise
         self.ledger.add(sidecar.signature(sidecar.ET.parse(sidecar.path_for(dng)).getroot()), dng, m.score["average"])
         self.log(f"saved {sidecar.path_for(dng)} as \"{name}\"; history steps 1-{defaults} are darktable's defaults")
         self.mark("saved")
+        self.note_result("Saved", m, name=name)
         if self.pos + 1 < len(self.queue):
             self.job(self.pos + 1)
         return {"result": f"Saved {os.path.basename(sidecar.path_for(dng))}", "edit_name": name, "remaining": len(self.queue) - self.pos - 1, "next_step": "Call next_photo."}
@@ -275,8 +288,11 @@ class App:
         if not 0 <= self.pos < len(self.queue):
             raise ValueError("No photo is open.")
         if not self.queue_done(self.pos):
-            self.jobs.get(self.pos, {})["cancel"] = True
+            j = self.jobs.get(self.pos, {})
+            j["cancel"] = True
             self.mark("skipped", reason)
+            done = "future" in j and j["future"].done() and not j["future"].exception()
+            self.note_result("Skipped", j["future"].result() if done else None, reason)
         return {"result": "Skipped, nothing written.", "next_step": "Call next_photo."}
 
     def close(self):
@@ -371,18 +387,67 @@ def make_parser():
                         help="also match the photos in its subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also redo photos this process matched before")
+    parser.add_argument("--start-date", metavar="DATE", type=selection.iso_date, help="no photos taken before it")
+    parser.add_argument("--end-date", metavar="DATE", type=selection.iso_date, help="no photos taken after it")
+    parser.add_argument("--maximum-photos", metavar="COUNT", type=number(1, 1000000, int), help="edit at most this many")
     parser.add_argument("--model-name", metavar="NAME", default="AI", help="names the edits")
+    parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="TRUE: answer an MCP client. FALSE: match and save every photo without one")
     return parser
 
 
+def run_without_ai(app):
+    """Match and save every photo in the selection, saying how each went. Without anyone to look at the pictures, a
+    photo whose framing doesn't fit its JPG is skipped. Returns the exit code: 1 when a photo failed."""
+    app.start_folder()
+    if app.blocked:
+        note(f"{len(app.blocked)} photos have edits made by someone or something else. Answer the Yes/No window (no answer means No).")
+        note(app.ask_permission()["result"].replace(" Do not ask again.", ""))
+    total = len(app.queue)
+    while True:
+        out = app.next_photo()
+        d = out[0] if isinstance(out, tuple) else out
+        if d.get("finished"):
+            break
+        if "status" in d:   # still working
+            continue
+        where = f"{app.pos + 1} of {total}  {os.path.relpath(app.queue[app.pos][0], app.folder)}"
+        if app.queue_done(app.pos):
+            say(f"{where}: {d['result']}")
+            continue
+        _, m = app.current()
+        if m.similarity < SAME_SCENE:
+            app.skip_photo("the framing doesn't line up with the JPG")
+            say(f"{where}: skipped, the framing doesn't line up with the JPG ({m.similarity:.2f})")
+            continue
+        try:
+            result = app.save_photo()["result"]
+        except Exception as e:
+            app.log(traceback.format_exc())
+            app.failed += 1
+            app.mark("skipped", f"error: {e}")
+            say(f"{where}: not saved, {e}")
+            continue
+        weak = "  <- check this one" if m.score["average"] > ACCEPTABLE else ""
+        say(f"{where}: {result}, difference {m.score_before['average']} -> {m.score['average']}{weak}")
+    say(f"Saved {len(app.result['saved'])}, skipped or failed {len(app.result['skipped'])}.")
+    if total:
+        note(f"Report: {app.report_file.path}")
+    return EXIT_FAILED if app.failed else EXIT_OK
+
+
 def main():
+    tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
     paths = checked_paths(parser, args, {"--working-folder-path": "folder", "--darktable-mcp-file-path": "file",
                                          "--photo-folder-path": "folder"})
     app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), 1,
-              paths["--photo-folder-path"], args.include_subfolders, args.redo_matched, args.model_name)
+              paths["--photo-folder-path"], args.model_name, recursive=args.include_subfolders, redo=args.redo_matched,
+              start=args.start_date, end=args.end_date, limit=args.maximum_photos or 0)
     try:
+        if args.use_ai is False:
+            sys.exit(run_without_ai(app))
         serve(launcher.APP_ID, launcher.APP_VERSION, TOOLS, lambda name, a: call(app, name, a),
               lambda e: app.log(traceback.format_exc()))
     finally:

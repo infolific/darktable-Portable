@@ -66,6 +66,7 @@ class Match:
         self.geometry = []
         self.warnings = []
         self._blob = self._eq = self.sharpness = None
+        self.automatic, self.changes = None, 0   # the score before the agent's changes, and how many it made
         f = photo.fields
         if "agx" not in f:
             raise RuntimeError("darktable didn't apply AgX to this file, so it may not be a raw DNG")

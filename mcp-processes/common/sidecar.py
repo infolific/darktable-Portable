@@ -15,6 +15,10 @@ RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 KEEP = {"colorlabels", "import_timestamp", "export_timestamp", "print_timestamp", "neural_restore"}
 
 
+# what classify calls edits that this process didn't make, or can't be sure about
+NEED_PERMISSION = ("manual", "unknown")
+
+
 def _descriptions(root):
     return list(root.iter(RDF + "Description"))
 

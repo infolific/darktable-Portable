@@ -19,15 +19,25 @@ FILES = {"--darktable-mcp-file-path": "dark table/darktable-mcp.exe", "--koboldc
 
 
 def run(*args):
+    """Output is read in the computer's own encoding, which is what a redirected script writes on Windows."""
     return subprocess.run([sys.executable, SCRIPT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          encoding="utf-8", timeout=60)
+                          universal_newlines=True, timeout=60)
+
+
+PATHS = ("--working-folder-path", "--photo-folder-path", *FILES)
+
+
+def add_pair(folder, n):
+    for end in ("RAW-01.COVER.jpg", "RAW-02.ORIGINAL.dng"):
+        open(os.path.join(folder, f"PXL_{n}.{end}"), "wb").close()
 
 
 @pytest.fixture
 def options(tmp_path):
-    """Every needed option, with files that exist, and a working folder that doesn't yet."""
-    out = {"--working-folder-path": str(tmp_path / "data & settings é"), "--photo-folder-path": str(tmp_path / "my photos")}
+    """Every needed option to edit a folder with one photo, with files that exist, and a working folder that doesn't yet."""
+    out = {"--preview": "FALSE", "--working-folder-path": str(tmp_path / "data & settings é"), "--photo-folder-path": str(tmp_path / "my photos")}
     (tmp_path / "my photos" / "sub").mkdir(parents=True)
+    add_pair(tmp_path / "my photos", 1)
     for option, name in FILES.items():
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True)
@@ -70,9 +80,7 @@ def test_paths_reach_the_server(options):
 
 @pytest.mark.parametrize("subfolders, ready", [("FALSE", 1), ("TRUE", 2)])
 def test_server_scans_the_folder_given(options, subfolders, ready):
-    for n, folder in ((1, "."), (2, "sub")):
-        for end in ("RAW-01.COVER.jpg", "RAW-02.ORIGINAL.dng"):
-            open(os.path.join(options["--photo-folder-path"], folder, f"PXL_{n}.{end}"), "wb").close()
+    add_pair(os.path.join(options["--photo-folder-path"], "sub"), 2)
     run(*flat(options, **{"--start-koboldcpp": "FALSE", "--include-subfolders": subfolders}))
     info, listed, scan = rpc(options, {"method": "initialize"}, {"method": "tools/list"},
                              {"method": "tools/call", "params": {"name": "start_folder", "arguments": {}}})
@@ -109,9 +117,13 @@ def test_koboldcpp_is_started_with_the_paths(options):
 
 def test_every_missing_path_is_named(options):
     """Left out, or passed blank as a script launcher does for an empty box."""
-    for args in ([], [x for option in options for x in (option, "")]):
+    for args in ([], [x for option in PATHS for x in (option, "")]):
+        r = run("--preview", "FALSE", *args)
+        assert r.returncode == 2 and all(option in r.stderr for option in PATHS), r.stderr
+        r = run("--preview", "FALSE", "--use-ai", "FALSE", *args)
+        assert r.returncode == 2 and "--koboldcpp" not in r.stderr and "--darktable-mcp-file-path" in r.stderr
         r = run(*args)
-        assert r.returncode == 2 and all(option in r.stderr for option in options), r.stderr
+        assert r.returncode == 2 and "needed: --working-folder-path, --photo-folder-path\n" in r.stderr
 
 
 def test_working_folder_is_needed(options):
@@ -140,7 +152,9 @@ def test_needed_paths(options, option):
 
 
 @pytest.mark.parametrize("args", [("D:\\Photos",), ("--redo-matched",), ("--port", "0"), ("--port", "1", "--port", "2"),
-                                  ("--photo-folder", "x"), ("--redo-matched", "maybe")])
+                                  ("--photo-folder", "x"), ("--redo-matched", "maybe"),
+                                  ("--start-date", "22/12/2026"), ("--end-date", "2026-02-30"), ("--maximum-photos", "0"),
+                                  ("--start-date", "2026-12-23", "--end-date", "2026-12-22")])
 def test_mistakes(options, args):
     assert run(*flat(options), *args).returncode == 2
 
@@ -149,6 +163,32 @@ def test_mistakes(options, args):
 def test_backslash_before_the_closing_quote(options, option):
     r = run(*flat(options, **{option: 'D:\\Photos" --port 5002'}))
     assert r.returncode == 2 and "leave out the backslash" in r.stderr
+
+
+def test_preview_is_the_default_and_changes_nothing(options):
+    before = sorted(os.listdir(options["--photo-folder-path"]))
+    for extra in ([], ["--preview", ""], ["--preview", "TRUE"]):
+        r = run("--photo-folder-path", options["--photo-folder-path"], "--working-folder-path", options["--working-folder-path"], *extra)
+        assert r.returncode == 0, r.stderr
+        assert "Will be edited: 1\n  PXL_1.RAW-02.ORIGINAL.dng  (no XMP sidecar yet)" in r.stdout
+        assert "nothing was changed" in r.stderr and "--model-file-path" in r.stderr
+        assert not os.path.exists(options["--working-folder-path"])
+        assert sorted(os.listdir(options["--photo-folder-path"])) == before
+
+
+def test_nothing_to_edit_starts_nothing(options):
+    for name in os.listdir(options["--photo-folder-path"]):
+        if name.endswith(".jpg"):
+            os.remove(os.path.join(options["--photo-folder-path"], name))
+    r = run(*flat(options))   # the stand-in for KoboldCpp can't be run, so starting it would fail
+    assert r.returncode == 0 and "nothing to edit" in r.stderr
+    assert not os.path.exists(options["--working-folder-path"])
+
+
+def test_choices_reach_the_server(options):
+    run(*flat(options, **{"--start-koboldcpp": "FALSE", "--maximum-photos": "3"}))
+    args = read(options, "mcp.json")["mcpServers"]["match-dng-to-jpg"]["args"]
+    assert {"--maximum-photos=3", "--start-date=", "--end-date=", "--use-ai=TRUE"} <= set(args)
 
 
 def test_command_line_rules():
