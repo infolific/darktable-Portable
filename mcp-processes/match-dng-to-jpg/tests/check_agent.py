@@ -11,7 +11,7 @@ F = os.path.join(T, "ph"); os.makedirs(F)
 d = os.path.join(F, "PXL_9.RAW-02.ORIGINAL.dng"); mkdng.make(os.path.join(src, "coffee.png"), d, size=(800, 600))
 Image.open(os.path.join(src, "coffee.png")).convert("RGB").resize((800, 600)).save(os.path.join(F, "PXL_9.RAW-01.COVER.jpg"))
 model = os.path.join(T, "Qwen3.8-27B-Q4_K_M.gguf"); open(model, "wb").close()
-subprocess.run([sys.executable, "-X", "utf8", os.path.join(APP, "match_dng_to_jpg.py"), "--working-folder-path", data, "--photo-folder-path", F,
+subprocess.run([sys.executable, "-X", "utf8", os.path.join(APP, "match-dng-to-jpg.py"), "--working-folder-path", data, "--photo-folder-path", F,
                 "--darktable-mcp-file-path", exe, "--koboldcpp-file-path", os.path.join(kc, "koboldcpp.py"), "--model-file-path", model,
                 "--vision-model-file-path", model, "--preview", "FALSE", "--start-koboldcpp", "FALSE"], check=True)
 s = ka.load_session_file(Path(data, "agent-session.json"))

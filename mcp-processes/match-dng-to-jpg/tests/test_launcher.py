@@ -1,4 +1,5 @@
 """The launching script and the server's MCP side, run as a user or KoboldCpp would. No darktable needed."""
+import importlib.util
 import json
 import os
 import re
@@ -9,10 +10,14 @@ import sys
 import pytest
 
 PROCESS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.environ.get("APP_SCRIPT") or os.path.join(PROCESS, "match_dng_to_jpg.py")
+SCRIPT = os.environ.get("APP_SCRIPT") or os.path.join(PROCESS, "match-dng-to-jpg.py")
 sys.path[:0] = [PROCESS, os.path.join(os.path.dirname(PROCESS), "common")]
 import app_base  # noqa: E402
-import match_dng_to_jpg as launcher  # noqa: E402
+
+# loaded by its path: pytest has a module of this name already, made from the folder's
+spec = importlib.util.spec_from_file_location("launching_script", os.path.join(PROCESS, "match-dng-to-jpg.py"))
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
 
 FILES = {"--darktable-mcp-file-path": "dark table/darktable-mcp.exe", "--koboldcpp-file-path": "kobold/koboldcpp.exe",
          "--model-file-path": "models/Qwen3.8-27B-Q4_K_M.gguf", "--vision-model-file-path": "models/mmproj.gguf"}
@@ -189,6 +194,20 @@ def test_choices_reach_the_server(options):
     run(*flat(options, **{"--start-koboldcpp": "FALSE", "--maximum-photos": "3"}))
     args = read(options, "mcp.json")["mcpServers"]["match-dng-to-jpg"]["args"]
     assert {"--maximum-photos=3", "--start-date=", "--end-date=", "--use-ai=TRUE"} <= set(args)
+
+
+def test_replacing_existing_edits_is_a_choice(options):
+    """The yes can only come from the command line or the window, and the default is to ask."""
+    with open(os.path.join(options["--photo-folder-path"], "PXL_1.RAW-02.ORIGINAL.dng.xmp"), "w", encoding="utf-8") as fh:
+        fh.write("not an XMP file, so nobody knows who made it")
+    for value, listed, passed in (("", "edited only if you say Yes: 1", "FALSE"), ("FALSE", "edited only if you say Yes: 1", "FALSE"),
+                                  ("TRUE", "those edits will be replaced, as --replace-existing-edits says: 1", "TRUE")):
+        r = run(*flat(options, **{"--preview": "TRUE", "--replace-existing-edits": value}))
+        assert r.returncode == 0 and listed in r.stdout, r.stdout + r.stderr
+        r = run(*flat(options, **{"--start-koboldcpp": "FALSE", "--replace-existing-edits": value}))
+        assert ("Edits to replace: 1" if passed == "TRUE" else "Needing your permission: 1") in r.stderr
+        args = read(options, "mcp.json")["mcpServers"]["match-dng-to-jpg"]["args"]
+        assert f"--replace-existing-edits={passed}" in args
 
 
 def test_command_line_rules():

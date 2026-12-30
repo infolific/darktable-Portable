@@ -2,6 +2,7 @@
 import base64
 import concurrent.futures as cf
 import glob
+import importlib
 import json
 import os
 import shutil
@@ -14,7 +15,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 import darktable  # noqa: E402
 import imaging  # noqa: E402
-import match_dng_to_jpg as launcher  # noqa: E402
 import matcher  # noqa: E402
 import selection  # noqa: E402
 import sidecar  # noqa: E402
@@ -25,6 +25,7 @@ from mcp_stdio import serve  # noqa: E402
 from permission import ask_person  # noqa: E402
 from report import Report  # noqa: E402
 
+launcher = importlib.import_module("match-dng-to-jpg")   # an import statement can't name it: it has hyphens
 APP_NAME = launcher.APP_NAME
 
 WAIT = 140          # KoboldCpp gives up on a tool after 180 seconds
@@ -41,7 +42,7 @@ SAME_SCENE = 0.5     # a framing similarity below this probably means two differ
 
 class App:
     def __init__(self, exe, data, workers, folder, model="AI", **choices):
-        """choices are Selection's: recursive, redo, start, end and limit."""
+        """choices are Selection's: recursive, redo, start, end, limit and replace."""
         self.model = model
         self.folder, self.choices = folder, choices
         self.exe, self.data, self.workers = exe, data, workers
@@ -88,6 +89,8 @@ class App:
         self.blocked = list(sel.permission)
         self.pos = -1
         self.start_report(sel)
+        if sel.replace:
+            self.allow_blocked()
         names = lambda l: [sel.name(x) for x in l[:15]]
         return {"folder": self.folder, "ready_to_match": len(self.queue), "already_matched_by_this_tool": len(sel.matched),
                 "need_the_users_permission": [f"{sel.name(d)}: {why}" for d, _, why in self.blocked[:15]],
@@ -136,13 +139,21 @@ class App:
             n = len(self.blocked)
             self.blocked = []
             return {"result": f"The user did not allow it. {n} photos stay untouched. Do not ask again."}
+        n = self.allow_blocked()
+        return {"result": f"The user allowed it. {n} photos were added to the queue."}
+
+    def allow_blocked(self):
+        """Queue the photos that need permission, for the edits they have now. Only for a person's yes: in the window, or
+        as --replace-existing-edits. Returns how many."""
         for dng, jpg, _ in self.blocked:
             self.allowed[dng] = self.fingerprint(dng)
             self.report_file.set(dng, **{RESULT: "Not reached"})
             self.queue.append((dng, jpg))
         n = len(self.blocked)
         self.blocked = []
-        return {"result": f"The user allowed it. {n} photos were added to the queue."}
+        if n:
+            self.report_file.save()
+        return n
 
     @staticmethod
     def fingerprint(dng):
@@ -377,7 +388,7 @@ def call(app, name, args):
 
 
 def make_parser():
-    """The options the launching script passes on (see match_dng_to_jpg.py, where each is described)."""
+    """The options the launching script passes on (see match-dng-to-jpg.py, where each is described)."""
     parser = ArgumentParser(APP_NAME, description="The MCP server of Match DNG to JPG, started by an MCP client.",
                             epilog=launcher.brand_line())
     parser.add_argument("--working-folder-path", metavar="FOLDER", help="settings, backups, logs and temporary files")
@@ -387,6 +398,8 @@ def make_parser():
                         help="also match the photos in its subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also redo photos this process matched before")
+    parser.add_argument("--replace-existing-edits", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
+                        help="TRUE: replace other edits without asking")
     parser.add_argument("--start-date", metavar="DATE", type=selection.iso_date, help="no photos taken before it")
     parser.add_argument("--end-date", metavar="DATE", type=selection.iso_date, help="no photos taken after it")
     parser.add_argument("--maximum-photos", metavar="COUNT", type=number(1, 1000000, int), help="edit at most this many")
@@ -444,7 +457,8 @@ def main():
                                          "--photo-folder-path": "folder"})
     app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), 1,
               paths["--photo-folder-path"], args.model_name, recursive=args.include_subfolders, redo=args.redo_matched,
-              start=args.start_date, end=args.end_date, limit=args.maximum_photos or 0)
+              start=args.start_date, end=args.end_date, limit=args.maximum_photos or 0,
+              replace=args.replace_existing_edits)
     try:
         if args.use_ai is False:
             sys.exit(run_without_ai(app))

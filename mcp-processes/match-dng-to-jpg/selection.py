@@ -98,8 +98,9 @@ def capture_time(dng):
 class Selection:
     """The photos in a folder, sorted by what a run does with them. DNGs outside the dates are only counted."""
 
-    def __init__(self, folder, ledger, recursive=False, redo=False, start="", end="", limit=0):
+    def __init__(self, folder, ledger, recursive=False, redo=False, start="", end="", limit=0, replace=False):
         self.folder = folder
+        self.replace = replace   # the person already said yes to the photos in permission, on the command line
         self.outside = 0      # taken before start or after end
         self.undated = []     # no capture date, while start or end is given
         self.ready = []       # (dng, jpg, why): edited without asking
@@ -145,7 +146,8 @@ class Selection:
         """The selection as text, for the preview."""
         n = self.name
         parts = [("Will be edited", [f"{n(d)}  ({why})" for d, _, why in self.ready]),
-                 ("Edited before by someone or something else: edited only if you say Yes",
+                 ("Edited before by someone or something else: those edits will be replaced, as --replace-existing-edits says"
+                  if self.replace else "Edited before by someone or something else: edited only if you say Yes",
                   [f"{n(d)}  ({why})" for d, _, why in self.permission]),
                  ("Matched before by this process: left alone", [n(d) for d in self.matched]),
                  ("Left for another run by --maximum-photos", [n(d) for d in self.later]),
