@@ -1,0 +1,28 @@
+"""Runs the launching script without the AI, with a real darktable-mcp. Usage: check_without_ai.py <darktable-mcp> <photos>"""
+import csv, glob, os, subprocess, sys, tempfile
+H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H)
+import mkdng
+from PIL import Image
+exe, src = sys.argv[1:3]
+T = tempfile.mkdtemp(prefix="no ai \u00e9 "); F = os.path.join(T, "photos"); W = os.path.join(T, "work"); os.makedirs(F)
+def pair(n, dng, jpg):
+    mkdng.make(os.path.join(src, dng), os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng"), size=(800, 600))
+    Image.open(os.path.join(src, jpg)).convert("RGB").resize((800, 600)).save(os.path.join(F, f"PXL_{n}.RAW-01.COVER.jpg"))
+pair(1, "coffee.png", "coffee.png"); pair(2, "chelsea.png", "astronaut.png"); pair(3, "chelsea.png", "chelsea.png"); pair(4, "coffee.png", "coffee.png")
+def run(*more):
+    r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(H, "..", "match_dng_to_jpg.py"), "--working-folder-path", W, "--photo-folder-path", F,
+                        "--darktable-mcp-file-path", exe, "--use-ai", "FALSE", *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    print(r.stdout, r.stderr, sep="\n"); return r
+xmps = lambda: sorted(os.path.basename(x)[4] for x in glob.glob(os.path.join(glob.escape(F), "*.xmp")))
+r = run(); assert r.returncode == 0 and "Will be edited: 4" in r.stdout and not xmps() and not os.path.exists(W)
+r = run("--preview", "FALSE", "--maximum-photos", "3"); assert r.returncode == 0, r.returncode
+assert xmps() == ["1", "3"], xmps()   # 2 shows two different scenes, 4 is past the limit
+assert "Saved 2, skipped or failed 1." in r.stdout
+found, = glob.glob(os.path.join(glob.escape(W), "reports", "*.csv"))
+rows = {x["Photo"][4]: x for x in csv.DictReader(open(found, encoding="utf-8-sig", newline=""))}
+assert [rows[n]["Result"] for n in "1234"] == ["Saved", "Skipped", "Saved", "Left for another run"], rows
+assert float(rows["1"]["Difference, final"]) < float(rows["1"]["Difference before"]) and rows["1"]["Changes by the AI"] == "0"
+assert rows["1"]["Edit name"].startswith("Match Edits 20") and "framing" in rows["2"]["Check this one"]
+r = run(); assert "left alone: 2" in r.stdout and "Will be edited: 2" in r.stdout
+assert not os.listdir(os.path.join(W, "tmp"))
+print("WITHOUT AI PASS")

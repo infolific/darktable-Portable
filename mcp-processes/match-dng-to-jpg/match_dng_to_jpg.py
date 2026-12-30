@@ -3,20 +3,24 @@
 Match DNG to JPG
 ================
 
-The launching script: makes Google Pixel DNGs look like the phone's JPGs with darktable, driven by the KoboldCpp
-agent. It checks the paths it is given, writes KoboldCpp's settings files to the working folder and starts KoboldCpp,
-which starts server.py, the MCP server that does the matching.
+The launching script: makes Google Pixel DNGs look like the phone's JPGs with darktable. It has three ways to run:
+
+  * a preview (the default), which lists what would happen to each photo and changes nothing;
+  * --preview FALSE, with the KoboldCpp agent: it writes KoboldCpp's settings files to the working folder and starts
+    KoboldCpp, which starts server.py, the MCP server that does the matching. The AI looks at each match before saving;
+  * --preview FALSE --use-ai FALSE: server.py matches and saves the photos on its own.
 
 Requirements
-  darktable 5.8 or later and KoboldCpp. Python 3.8+ for this script. The server needs NumPy and Pillow; the packaged
+  darktable 5.8 or later, and KoboldCpp to use the AI. Python 3.8+ for this script. The server needs NumPy and Pillow; the packaged
   zip has a Python with both, which is used when it is there.
 
 Usage
-  python match_dng_to_jpg.py --koboldcpp-file-path FILE --model-file-path FILE --vision-model-file-path FILE
+  python match_dng_to_jpg.py --photo-folder-path FOLDER --working-folder-path FOLDER [options]
+  python match_dng_to_jpg.py --preview FALSE --koboldcpp-file-path FILE --model-file-path FILE --vision-model-file-path FILE
       --darktable-mcp-file-path FILE --photo-folder-path FOLDER --working-folder-path FOLDER [options]
   match-dng-to-jpg.cmd takes the same options and runs this script with the package's own Python.
 
-  --help lists every option. Every path is needed: none is built in, guessed or remembered.
+  --help lists every option. No path is built in, guessed or remembered: a run names the ones it still needs.
 
   Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.
 """
@@ -25,18 +29,21 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "common"))
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 import koboldcpp  # noqa: E402
-from app_base import (ArgumentParser, EXIT_OK, fail, note, number,  # noqa: E402
-                      setup_working_folder, tolerant_output, yes_no)
+import selection  # noqa: E402
+import sidecar  # noqa: E402
+from app_base import (ArgumentParser, DataFileLocked, EXIT_OK, fail, note, number, say,  # noqa: E402
+                      setup_working_folder, tolerant_output, warn, yes_no)
 from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.0.1"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "1.1.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-30"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -46,7 +53,7 @@ TOOL_NAMES = ("start_folder", "ask_permission", "next_photo", "adjust_photo", "s
 PROMPT = """You match Google Pixel DNG photos to the JPGs the phone made, using the MCP tools. darktable does the developing.
 
 Workflow:
-1. When the user says start, or anything like it, call start_folder. The user already chose the photo folder, and whether to include subfolders or redo matched photos, when launching. To change any of that they must close this and launch it again, so don't ask for a folder.
+1. When the user says start, or anything like it, call start_folder. The user already chose the photo folder, the dates, how many photos, and whether to include subfolders or redo matched photos, when launching. To change any of that they must close this and launch it again, so don't ask for a folder.
 2. If it reports photos that need permission, call ask_permission once. The user answers in a window. Never claim permission yourself.
 3. Call next_photo. If it says still working, call it again. Matching takes a minute or more per photo.
 4. Look at the picture: target JPG on the left, DNG in the middle, difference map on the right. Read the numbers too.
@@ -115,8 +122,8 @@ def version_problems(version: str, updated: str, page_url: str) -> list:
 
 def make_parser() -> ArgumentParser:
     """The command line: named options, each with a value."""
-    parser = ArgumentParser(APP_NAME, description="Make Google Pixel DNGs look like the phone's JPGs, using darktable "
-                                                  "driven by the KoboldCpp agent.",
+    parser = ArgumentParser(APP_NAME, description="Make Google Pixel DNGs look like the phone's JPGs with darktable. "
+                                                  "Shows a preview unless --preview FALSE is given.",
                             epilog="Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.\n"
                                    + brand_line())
     parser.add_argument("--working-folder-path", metavar="FOLDER",
@@ -131,53 +138,128 @@ def make_parser() -> ArgumentParser:
                         help="also match the photos in the photo folder's subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also redo photos matched before, instead of leaving them out")
+    parser.add_argument("--start-date", metavar="DATE", type=selection.iso_date,
+                        help="only photos taken on or after this day, YYYY-MM-DD, by the capture date in the DNG "
+                             "(blank: no start)")
+    parser.add_argument("--end-date", metavar="DATE", type=selection.iso_date,
+                        help="only photos taken on or before this day, YYYY-MM-DD (blank: no end)")
+    parser.add_argument("--maximum-photos", metavar="COUNT", type=number(1, 1000000, int),
+                        help="edit at most this many photos, in the order of their names (blank: all)")
+    parser.add_argument("--preview", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="TRUE: list what would happen to each photo, and who made the edits it already has. "
+                             "Nothing is changed or started\n"
+                             "FALSE: edit the photos")
+    parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="TRUE: the AI looks at each match before saving it, and can adjust it\n"
+                             "FALSE: save each match as measured, without KoboldCpp or a model. Photos whose framing "
+                             "doesn't fit their JPG are skipped")
     parser.add_argument("--darktable-mcp-file-path", metavar="FILE",
-                        help="needed: darktable-mcp.exe, in the App\\darktable\\bin folder of darktable Portable")
-    parser.add_argument("--koboldcpp-file-path", metavar="FILE", help="needed: koboldcpp.exe")
+                        help="needed to edit: darktable-mcp.exe, in the App\\darktable\\bin folder of darktable Portable")
+    parser.add_argument("--koboldcpp-file-path", metavar="FILE", help="needed to use the AI: koboldcpp.exe")
     parser.add_argument("--model-file-path", metavar="FILE",
-                        help="needed: the language model (.gguf). Its file name becomes part of each edit's name")
+                        help="needed to use the AI: the language model (.gguf). Its file name becomes part of each edit's name")
     parser.add_argument("--vision-model-file-path", metavar="FILE",
-                        help="needed: the model's vision part (mmproj-....gguf)")
+                        help="needed to use the AI: the model's vision part (mmproj-....gguf)")
     parser.add_argument("--context-size", metavar="TOKENS", type=number(32768, 1048576, int), default=40960,
                         help="KoboldCpp's context size. Lower it to 32768, the least the agent needs, if video memory "
                              "runs out")
     parser.add_argument("--port", metavar="PORT", type=number(1, 65535, int), default=5001,
                         help="KoboldCpp's port on this computer")
     parser.add_argument("--start-koboldcpp", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
-                        help="FALSE: only check the paths and write mcp.json and agent-session.json to the working "
-                             "folder")
+                        help="with the AI, FALSE: only check the paths and write mcp.json and agent-session.json to "
+                             "the working folder")
     return parser
 
 
+def ai(args) -> bool:
+    """Whether the AI looks at the matches; a blank --use-ai is its default."""
+    return args.use_ai is not False
+
+
 def server_command(paths: dict, folder: str, args) -> list:
-    """The command that starts server.py, for mcp.json. --name=VALUE, so a value can start with a hyphen."""
-    model_name = os.path.splitext(os.path.basename(paths["--model-file-path"]))[0]
+    """The command that starts server.py. --name=VALUE, so a value can start with a hyphen."""
+    model_name = os.path.splitext(os.path.basename(paths["--model-file-path"]))[0] if ai(args) else "Match"
     options = {"--working-folder-path": folder, "--darktable-mcp-file-path": paths["--darktable-mcp-file-path"],
                "--photo-folder-path": paths["--photo-folder-path"],
                "--include-subfolders": "TRUE" if args.include_subfolders else "FALSE",
-               "--redo-matched": "TRUE" if args.redo_matched else "FALSE", "--model-name": model_name}
-    return ([python_for(("numpy", "PIL")), "-I", "-X", "utf8", os.path.join(HERE, "server.py")]
+               "--redo-matched": "TRUE" if args.redo_matched else "FALSE", "--start-date": args.start_date,
+               "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--model-name": model_name,
+               "--use-ai": "TRUE" if ai(args) else "FALSE"}
+    # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so without KoboldCpp in between, pass this script's encoding on
+    utf8 = "1" if ai(args) or (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
+    return ([python_for(("numpy", "PIL")), "-I", "-X", f"utf8={utf8}", os.path.join(HERE, "server.py")]
             + [f"{name}={value}" for name, value in options.items()])
 
 
+NEEDED = {"--working-folder-path": "new folder", "--photo-folder-path": "folder"}
+NEEDED_TO_EDIT = {"--darktable-mcp-file-path": "file"}
+NEEDED_FOR_AI = {"--koboldcpp-file-path": "file", "--model-file-path": "file", "--vision-model-file-path": "file"}
+
+
+def select(paths: dict, args) -> selection.Selection:
+    """The photos this run is about. Reads the photo folder and the record of earlier edits, and changes nothing."""
+    try:
+        ledger = sidecar.Ledger(os.path.join(paths["--working-folder-path"], "edited-by-this-tool.json"))
+    except DataFileLocked as exc:
+        fail(str(exc))
+    return selection.Selection(paths["--photo-folder-path"], ledger, bool(args.include_subfolders), bool(args.redo_matched),
+                               args.start_date, args.end_date, args.maximum_photos or 0)
+
+
+def show_preview(paths: dict, args, chosen: selection.Selection):
+    """Print the selection, and what an editing run would still stop at."""
+    say(chosen.listing())
+    note("")
+    if not os.path.isdir(paths["--working-folder-path"]):
+        warn(f"there is no folder at {paths['--working-folder-path']} yet, so earlier matches by this process can't be told "
+             "from other edits")
+    missing = []
+    for option in [*NEEDED_TO_EDIT, *(NEEDED_FOR_AI if ai(args) else ())]:
+        path = getattr(args, option[2:].replace("-", "_"))
+        if not path:
+            missing.append(option)
+        elif not os.path.isfile(path):
+            warn(f"there is no file at {path} ({option}), which is needed to edit")
+    if missing:
+        note("To edit, these options are needed too: " + ", ".join(missing))
+    note("This was a preview: nothing was changed. To edit the photos, run it again with --preview FALSE.")
+
+
 def main():
-    """Check the paths, write KoboldCpp's settings files and run KoboldCpp until it is closed."""
+    """Show the preview, or edit the photos with KoboldCpp or without it."""
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
-    paths = checked_paths(parser, args, {
-        "--working-folder-path": "new folder", "--photo-folder-path": "folder", "--darktable-mcp-file-path": "file",
-        "--koboldcpp-file-path": "file", "--model-file-path": "file", "--vision-model-file-path": "file"})
+    if args.start_date and args.end_date and args.start_date > args.end_date:
+        parser.error(f"--start-date {args.start_date} is after --end-date {args.end_date}")
+    preview = args.preview is not False
+    needed = dict(NEEDED, **({} if preview else NEEDED_TO_EDIT), **(NEEDED_FOR_AI if ai(args) and not preview else {}))
+    paths = checked_paths(parser, args, needed)
+    chosen = select(paths, args)
+    note(f"Photos:         {paths['--photo-folder-path']}")
+    note(f"Working folder: {paths['--working-folder-path']}")
+    if args.start_date or args.end_date:
+        note(f"Taken:          {args.start_date or 'any day'} to {args.end_date or 'any day'}")
+    note("")
+    if preview:
+        show_preview(paths, args, chosen)
+        sys.exit(EXIT_OK)
+    note(f"To edit: {len(chosen.ready)}. Needing your permission: {len(chosen.permission)}. "
+         f"Matched before: {len(chosen.matched)}.")
+    if not chosen.ready and not chosen.permission:
+        note("There is nothing to edit. Run it with --preview TRUE to see why.")
+        sys.exit(EXIT_OK)
     try:
         folder = setup_working_folder(paths["--working-folder-path"])
     except OSError as exc:
         parser.error(f"cannot use {args.working_folder_path} as the working folder ({exc})")
+    command = server_command(paths, folder, args)
+    if not ai(args):
+        sys.exit(subprocess.call(command, cwd=folder))
     try:
-        settings = koboldcpp.write_settings(folder, APP_ID, server_command(paths, folder, args), PROMPT, TOOL_NAMES)
+        settings = koboldcpp.write_settings(folder, APP_ID, command, PROMPT, TOOL_NAMES)
     except OSError as exc:
         fail(f"cannot write the settings files to {folder} ({exc})")
-    note(f"Photos:         {paths['--photo-folder-path']}")
-    note(f"Working folder: {folder}")
     if args.start_koboldcpp is False:
         note("The settings files are written. KoboldCpp was not started.")
         sys.exit(EXIT_OK)

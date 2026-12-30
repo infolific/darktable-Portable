@@ -8,10 +8,12 @@ from pathlib import Path
 from PIL import Image
 T = tempfile.mkdtemp(prefix="agent test "); data = os.path.join(T, "data")
 F = os.path.join(T, "ph"); os.makedirs(F)
+d = os.path.join(F, "PXL_9.RAW-02.ORIGINAL.dng"); mkdng.make(os.path.join(src, "coffee.png"), d, size=(800, 600))
+Image.open(os.path.join(src, "coffee.png")).convert("RGB").resize((800, 600)).save(os.path.join(F, "PXL_9.RAW-01.COVER.jpg"))
 model = os.path.join(T, "Qwen3.8-27B-Q4_K_M.gguf"); open(model, "wb").close()
 subprocess.run([sys.executable, "-X", "utf8", os.path.join(APP, "match_dng_to_jpg.py"), "--working-folder-path", data, "--photo-folder-path", F,
                 "--darktable-mcp-file-path", exe, "--koboldcpp-file-path", os.path.join(kc, "koboldcpp.py"), "--model-file-path", model,
-                "--vision-model-file-path", model, "--start-koboldcpp", "FALSE"], check=True)
+                "--vision-model-file-path", model, "--preview", "FALSE", "--start-koboldcpp", "FALSE"], check=True)
 s = ka.load_session_file(Path(data, "agent-session.json"))
 names = {t["function"]["name"] for t in ka.TOOLS}
 assert set(s["disabled_tools"]) == names - {"ask_user"}, names
@@ -27,8 +29,6 @@ class Fake:
     def request(self, m, p): return rq(m, p)
 tools, tn, warn = ka.discover_mcp_tools(Fake()); assert len(tn) == 6 and not warn, warn
 assert set(s["tool_confirmation"]) == tn
-d = os.path.join(F, "PXL_9.RAW-02.ORIGINAL.dng"); mkdng.make(os.path.join(src, "coffee.png"), d, size=(800, 600))
-Image.open(os.path.join(src, "coffee.png")).convert("RGB").resize((800, 600)).save(os.path.join(F, "PXL_9.RAW-01.COVER.jpg"))
 print(ka.call_mcp_tool(Fake(), "start_folder", {})[:300])
 while True:
     r = ka.limit_text(ka.call_mcp_tool(Fake(), "next_photo", {}), "tool result", s["max_tool_result_chars"])

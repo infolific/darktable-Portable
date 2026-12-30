@@ -1,13 +1,16 @@
 Match DNG to JPG
 ================
-Makes Google Pixel DNGs look like the phone's JPGs, using darktable's MCP server
-driven by the KoboldCpp agent. Needs darktable 5.8 or later and KoboldCpp.
+Makes Google Pixel DNGs look like the phone's JPGs, using darktable's MCP server.
+Match measures and adjusts each photo itself. An AI, run by KoboldCpp, can look at
+each result before it is saved. Needs darktable 5.8 or later, and KoboldCpp to use
+the AI.
 
 INSTALL
 Unzip the whole mcp-processes folder anywhere. It has its own Python.
 
 USE
-1. Run match-dng-to-jpg.cmd with your paths. No path is built in or remembered:
+1. Run match-dng-to-jpg.cmd with your paths. No path is built in or remembered.
+   This shows a preview: what would happen to each photo, and nothing is changed.
 
    match-dng-to-jpg.cmd ^
      --photo-folder-path "D:\Photos\2026-12" ^
@@ -17,33 +20,60 @@ USE
      --model-file-path "D:\Models\Qwen3.8-27B-Q4_K_M.gguf" ^
      --vision-model-file-path "D:\Models\mmproj-Qwen3.8-27B-Q8_0.gguf"
 
+   Only the first two are needed for a preview. Without the AI, the last three
+   are never needed.
+
    Don't end a quoted path with a backslash. To reuse the command, save it as a
    .cmd file of your own (starting with "call" and the full path of
    match-dng-to-jpg.cmd).
    From a script launcher, run match_dng_to_jpg.py instead, with any Python 3.8
    or later. It has the same options, and KoboldCpp opens in a window of its own.
-2. Wait for the model to load. In the agent window, type: Start
-3. If photos have manual or unknown darktable edits, a Yes/No window asks before
+2. When the list is right, add --preview FALSE and run it again.
+3. Wait for the model to load. In the agent window, type: Start
+   With --use-ai FALSE there is no model and nothing to type.
+4. If photos have manual or unknown darktable edits, a Yes/No window asks before
    they are replaced. Only you can answer it, and no answer counts as No.
-4. Close the windows when done. For another folder, run it again.
+5. Close the windows when done. For another folder, run it again.
 
 Try it on a copy of a few photos first. Don't have the same photos open in
 darktable while it runs.
 
 OPTIONS (--help lists them too)
   --photo-folder-path          needed: the folder with the DNGs and JPGs
-  --darktable-mcp-file-path    needed: darktable-mcp.exe
-  --koboldcpp-file-path        needed: koboldcpp.exe
-  --model-file-path            needed: the language model (.gguf)
-  --vision-model-file-path     needed: its vision part (mmproj-....gguf)
+  --darktable-mcp-file-path    needed to edit: darktable-mcp.exe
+  --koboldcpp-file-path        needed to use the AI: koboldcpp.exe
+  --model-file-path            needed to use the AI: the language model (.gguf)
+  --vision-model-file-path     needed to use the AI: its vision part
+                               (mmproj-....gguf)
   --working-folder-path        needed: the folder for everything it writes
                                except the edits, created if it isn't there
+  --preview                    TRUE (the default): only list what would happen
+                               FALSE: edit the photos
+  --use-ai                     TRUE (the default): the AI checks each match
+                               FALSE: save each match as measured
+  --start-date, --end-date     only photos taken from and up to these days, both
+                               included, as YYYY-MM-DD. For one day, give it twice
+  --maximum-photos             edit at most this many photos
   --include-subfolders         TRUE: also the photo folder's subfolders
   --redo-matched               TRUE: also redo photos matched before
   --context-size               KoboldCpp's context size (40960)
   --port                       KoboldCpp's port (5001)
-  --start-koboldcpp            FALSE: only check the paths and write the
+  --start-koboldcpp            with the AI, FALSE: only check the paths and write the
                                settings files
+
+CHOOSING PHOTOS
+- The dates are compared with the capture date in the DNG's EXIF data, by the
+  camera's clock. File dates aren't used, and neither are file names, which Pixel
+  phones write in UTC. A DNG without a capture date is left out and listed.
+- --maximum-photos takes photos in the order of their names, those that need no
+  permission first. Matched photos are left alone, so the next run continues
+  where the last one stopped.
+
+WITHOUT THE AI
+- Photos whose framing doesn't line up with the JPG are skipped, since nobody
+  looks at the pictures. Weak color matches are saved and marked in the report.
+- The exit code is 1 when a photo failed, so a scheduled task can tell. The
+  permission window counts as No when nobody answers it.
 
 WHAT IT WRITES
 - Beside each DNG: PXL_....dng.xmp, darktable's normal sidecar. Nothing else in
@@ -54,6 +84,10 @@ WHAT IT WRITES
                                    use the same working folder every time: without
                                    it, its own edits count as manual ones
     xmp-backups\                   every sidecar as it was before being replaced
+    reports\                       one CSV a run, for Excel: every photo with its
+                                   result, scores, and "Check this one" when the
+                                   match is weak. "Changes by the AI" and the two
+                                   differences show whether the AI improved it
     log.txt, darktable.log         logs
     tmp\                           darktable's temporary files, deleted at the end
 darktable's library exists in memory only.

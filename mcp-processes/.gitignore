@@ -9,3 +9,4 @@ agent-session.json
 edited-by-this-tool*.json
 log.txt
 *.log
+reports/
