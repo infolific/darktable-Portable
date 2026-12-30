@@ -13,6 +13,7 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
+import copies  # noqa: E402
 import darktable  # noqa: E402
 import imaging  # noqa: E402
 import matcher  # noqa: E402
@@ -39,9 +40,10 @@ WORST, BRIGHTNESS, SHADOWS, MIDTONES, HIGHLIGHTS = ("Difference, worst 5%", "Bri
                                                     "Highlights brightness")
 GREEN_RED, BLUE_YELLOW, COLORFUL = "Green to red", "Blue to yellow", "Colorfulness"
 FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE = "Framing", "Fine sharpness %", "ISO", "Exposure set", "Denoise set"
+MASKED = "Masked areas"
 NAME, NOTE = "Edit name", "Note"
 COLUMNS = (RUN, PHOTO, FOLDER, TAKEN, RESULT, CHECK, LIGHTEN, DARKEN, BEFORE, AUTOMATIC, FINAL, WORST, CHANGES, BRIGHTNESS, SHADOWS,
-           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, NAME, NOTE)
+           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, NAME, NOTE)
 ACCEPTABLE = 5       # an average difference above this is worth a look
 SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
 
@@ -82,6 +84,10 @@ class App:
             for i in range(self.workers):
                 self.servers.append(darktable.Server(self.exe, os.path.join(self.temp, f"w{time.time_ns()}"), self.dtlog))
         return self.servers
+
+    def writer(self):
+        """A darktable that writes sidecars, for darktable.write_edit."""
+        return darktable.Server(self.exe, os.path.join(self.temp, f"save{time.time_ns()}"), self.dtlog, write_xmp="after edit")
 
     # ---- folder
     def start_folder(self):
@@ -128,7 +134,8 @@ class App:
                           CHANGES: m.changes, BRIGHTNESS: m.score["brightness"], SHADOWS: zone("shadows"), MIDTONES: zone("midtones"),
                           HIGHLIGHTS: zone("highlights"), GREEN_RED: m.score["green_red"], BLUE_YELLOW: m.score["blue_yellow"],
                           COLORFUL: round(colorful, 1), FRAMING: round(m.similarity, 2), SHARPNESS: m.sharpness or "",
-                          EXPOSURE: round(m.values["exposure"], 2), DENOISE: round(m.values["denoise"], 2)})
+                          EXPOSURE: round(m.values["exposure"], 2), DENOISE: round(m.values["denoise"], 2),
+                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers)})
         self.report_file.add(**cells)
 
     def ask_permission(self):
@@ -180,10 +187,12 @@ class App:
 
             def work():
                 t = time.time()
-                m = matcher.Match(darktable.Photo(self.get_servers(), dng, matcher.ALLOWED), imaging.load_jpg(jpg),
-                                  lambda: j["cancel"] or self.stopping, lambda s: j.update(status=s))
+                j["copies"] = copies.Copies(self.get_servers(), dng, tempfile.mkdtemp(prefix="photo-", dir=self.temp), matcher.ALLOWED,
+                                            self.writer, self.log)
+                m = matcher.Match(j["copies"], imaging.load_jpg(jpg), lambda: j["cancel"] or self.stopping, lambda s: j.update(status=s))
                 m.run()
-                self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']}, fine sharpness {m.sharpness}% of the JPG, in {time.time() - t:.0f}s")
+                self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']}, fine sharpness {m.sharpness}% of the JPG, "
+                         f"{sum(len(e) for _, _, e, _ in m.layers)} masked areas, in {time.time() - t:.0f}s")
                 return m
             j["future"] = self.pool.submit(work)
         return self.jobs[i]
@@ -198,7 +207,9 @@ class App:
 
     def next_photo(self):
         if self.pos < 0 or self.queue_done(self.pos):
-            self.jobs.pop(self.pos, None)
+            done = self.jobs.pop(self.pos, {})
+            if "copies" in done and done["future"].done():      # else they go with the rest at the end
+                done["copies"].close()
             self.pos += 1
         if self.pos >= len(self.queue):
             return {"finished": True, "saved": len(self.result["saved"]), "skipped": self.result["skipped"],
@@ -234,7 +245,7 @@ class App:
     def report(self, m):
         d = {"photo": os.path.basename(self.queue[self.pos][0]), "number": f"{self.pos + 1} of {len(self.queue)}",
              "difference_before": m.score_before["average"], "difference_now": m.score, "by_brightness": m.zones,
-             "settings": {k: round(v, 3) for k, v in m.values.items()}, "framing_similarity": round(m.similarity, 2)}
+             "settings": {k: round(m.values[k], 3) for k in matcher.ADJUSTABLE}, "framing_similarity": round(m.similarity, 2)}
         if m.sharpness:
             d["fine_sharpness_percent_of_jpg"] = m.sharpness
         if m.warnings:
@@ -247,9 +258,9 @@ class App:
         (_, _), m = self.current()
         if not isinstance(changes, dict) or not changes:
             raise ValueError("Give at least one setting, for example {\"exposure\": 1.2}")
-        bad = [k for k in changes if k not in matcher.P]
+        bad = [k for k in changes if k not in matcher.ADJUSTABLE]
         if bad:
-            raise ValueError(f"Not allowed: {', '.join(map(str, bad))}. Allowed settings: {', '.join(matcher.P)}")
+            raise ValueError(f"Not allowed: {', '.join(map(str, bad))}. Allowed settings: {', '.join(matcher.ADJUSTABLE)}")
         old, score = dict(m.values), m.score["average"]
         for k, v in changes.items():
             lo, hi = matcher.P[k][4:6]
@@ -325,41 +336,41 @@ class App:
 
 
 def write_sidecar(app, dng, m):
-    """darktable writes the edit; only its darktable part is then put into the existing sidecar, if there is one."""
+    """darktable writes the edit; only its darktable part is then put into the existing sidecar, if there is one. Returns (the
+    edit's name, how many history steps are darktable's defaults)."""
     p = sidecar.path_for(dng)
     original = app.fingerprint(dng)
     name = f"{app.model} Edits {time.strftime('%Y-%m-%d %H:%M')}"
     app.last_backup = sidecar.backup(dng, os.path.join(app.data, "xmp-backups"))
-    sv = darktable.Server(app.exe, os.path.join(app.temp, f"save{time.time_ns()}"), app.dtlog, write_xmp="after edit")
+    # written beside a copy, so that nothing of an older edit gets into it, such as its masks
+    folder = tempfile.mkdtemp(prefix="save-", dir=app.temp)
     try:
-        photo = darktable.Photo([sv], dng, matcher.ALLOWED)
-        photo.render(m.stack(), 200)
-        sv.close()
-        with open(p, "rb") as f:
+        copy = shutil.copyfile(dng, os.path.join(folder, os.path.basename(dng)))
+        defaults = darktable.write_edit(app.writer(), copy, m.stack(), matcher.ALLOWED, m.layers)
+        with open(sidecar.path_for(copy), "rb") as f:
             fresh = f.read()
-        if fresh == original:
-            raise RuntimeError("darktable didn't write the sidecar")
-        final = sidecar.merge(original or fresh, fresh, name)
-        sidecar.write_atomic(p, final)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    try:
+        sidecar.write_atomic(p, sidecar.merge(original or fresh, fresh, name))
         # prove that darktable reads the saved sidecar back as the picture that was approved
+        size = max(m.image.shape[:2])
         check = darktable.Server(app.exe, os.path.join(app.temp, f"check{time.time_ns()}"), app.dtlog)
         try:
             i = check.tool("import_images", paths=[dng])["images"][0]["imgid"]
-            png = check.tool("render", input={"imgid": i}, width=1000, height=1000)
+            png = check.tool("render", input={"imgid": i}, width=size, height=size)
             got = imaging.arr(imaging.Image.open(imaging.io.BytesIO(png)).convert("RGB"))
         finally:
             check.close()
         if got.shape != m.image.shape or imaging.difference(got, m.image)[0]["average"] > 0.5:
             raise RuntimeError("the saved edit didn't look the same when darktable read it back")
     except BaseException:
-        if sv.p.poll() is None:
-            sv.close()
         if original:
             sidecar.write_atomic(p, original)
         elif os.path.exists(p):
             os.remove(p)
         raise
-    return name, photo.n
+    return name, defaults
 
 
 def schema(props=None, required=()):
@@ -372,7 +383,7 @@ TOOLS = [
     ("next_photo", "Match the next queued photo and show the result: the target JPG, the DNG now, and a difference map. "
                    "Differences are average color distance, where under 3 is close. Can take minutes; if it says still working, call it again.", schema()),
     ("adjust_photo", "Change settings of the open photo, as absolute values, and see the result. Changes that make the match worse are undone. "
-                     "Settings and ranges: " + ", ".join(f"{k} {v[4]}..{v[5]}" for k, v in matcher.P.items()),
+                     "Settings and ranges: " + ", ".join(f"{k} {matcher.P[k][4]}..{matcher.P[k][5]}" for k in matcher.ADJUSTABLE),
      schema({"changes": {"type": "object", "description": "setting name to new value, for example {\"exposure\": 1.2, \"saturation\": 0.1}"}}, ["changes"])),
     ("save_photo", "Save the open photo's edit to the XMP sidecar beside the DNG.", schema()),
     ("skip_photo", "Leave the open photo unchanged and move on.", schema({"reason": {"type": "string"}})),

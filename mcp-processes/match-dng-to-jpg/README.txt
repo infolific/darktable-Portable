@@ -1,9 +1,9 @@
 Match DNG to JPG
 ================
 Makes Google Pixel DNGs look like the phone's JPGs, using darktable's MCP server.
-Match measures and adjusts each photo itself. An AI, run by KoboldCpp, can look at
-each result before it is saved. Needs darktable 5.8 or later, and KoboldCpp to use
-the AI.
+Match measures and adjusts each photo itself, and masks the areas that need a
+brightness of their own. An AI, run by KoboldCpp, can look at each result before it
+is saved. Needs darktable 5.8 or later, and KoboldCpp to use the AI.
 
 INSTALL
 Unzip the whole mcp-processes folder anywhere. It has its own Python.
@@ -103,9 +103,9 @@ open in Excel during a run, the new lines wait in "Match DNG to JPG report
 (waiting).csv", and the next run moves them over.
 - Check this one: the match is weak, and why.
 - Areas to lighten, Areas to darken: parts of the picture, in thirds, that still
-  differ from the JPG, and the exposure to add there. For "bottom +0.26 EV", add a
-  second exposure instance in darktable, set it to +0.26 EV and mask it to the
-  bottom of the picture. Areas in the same direction can often share a mask.
+  differ from the JPG after Match's own masks, and the exposure to add there. For
+  "bottom +0.26 EV", add another exposure instance in darktable, set it to
+  +0.26 EV and mask it to the bottom of the picture.
 - Difference: before, after the automatic match, and in the saved edit. Under 3 is
   close, over 5 is weak. "Worst 5%" is high when small parts are far off.
 - Brightness, also of shadows, midtones and highlights: positive means the edit is
@@ -114,9 +114,18 @@ open in Excel during a run, the new lines wait in "Match DNG to JPG report
   yellower or more colorful than the JPG.
 - Framing: 1 is a perfect fit. Under 0.5, the two may be different pictures.
 - Fine sharpness %: 100 is as sharp as the JPG.
+- Masked areas: how many soft ellipses Match added (see THE MASKS).
 - ISO, Exposure set, Denoise set: a high ISO or exposure with no denoise is worth
   a look at 100% for noise.
 - Changes by the AI: with the differences, shows whether the AI improved the match.
+
+THE MASKS
+The phone lightens and darkens parts of a picture, which no slider for the whole
+picture can copy. For that, Match adds up to two exposure instances, named "JPG
+match lighten" and "JPG match darken", at the top of the history panel. Each is
+limited to a few soft ellipses that you can move, reshape or delete in the darkroom
+like any drawn mask. A photo that has to be rotated or lens corrected to line up
+with its JPG gets no masks.
 
 FINDING THE TWO EDITS IN DARKTABLE
 - The matched edit is named, for example, "Qwen3.8-27B-Q4_K_M Edits 2026-12-29
@@ -136,11 +145,13 @@ Even then, an edit made while Match is running is left alone.
 MODULES IT CAN USE
 exposure, color calibration, AgX, tone equalizer, color balance rgb, crop, rotate
 and perspective, demosaic (capture sharpening), contrast & texture, contrast
-equalizer (fine sharpening), lens correction, denoise (profiled). White balance
-stays at "as shot". darktable's own technical modules stay at their defaults.
+equalizer (fine sharpening), color equalizer, lens correction, denoise (profiled).
+White balance stays at "as shot". The AI can't change the masks or the color
+equalizer. darktable's own technical modules stay at their defaults.
 
 IF SOMETHING GOES WRONG
 - Out of video memory: add --context-size 32768 (the agent's minimum), or close
   other programs that use the graphics card.
 - Vision problems: use the BF16 mmproj file for --vision-model-file-path.
 - Photos fail: look at the end of log.txt in the working folder.
+- Matching is slow: log.txt says when a photo couldn't be fitted on a small copy.

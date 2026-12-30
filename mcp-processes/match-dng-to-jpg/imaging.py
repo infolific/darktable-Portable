@@ -139,6 +139,58 @@ def align(raw_rgb, jpg_rgb):
     return (*map(float, box), float(ang), float(bs))
 
 
+def blur_matrix(n, sigma):
+    """The n x n matrix that blurs a column of n values with a Gaussian of sigma pixels."""
+    x = np.arange(n, dtype=np.float32)
+    k = np.exp(-0.5 * ((x[:, None] - x) / sigma) ** 2)
+    return k / k.sum(1, keepdims=True)
+
+
+def blur(a, sigma):
+    """Gaussian blur of a (H, W) image."""
+    return blur_matrix(a.shape[0], sigma) @ a @ blur_matrix(a.shape[1], sigma).T
+
+
+TILES = 8, 6    # rows and columns of the pieces that offsets compares
+
+
+def offsets(dng, jpg):
+    """How far dng's content is shifted against jpg's, two pictures of the same size: (ax, bx, ay, by), where what jpg
+    shows at the fractions x, y is at x + ax + bx * (x - 0.5), y + ay + by * (y - 0.5) in dng. None when too few pieces
+    of the pictures agree."""
+    pics = []
+    for rgb in (dng, jpg):
+        light = blur(lab(rgb)[..., 0], 1)
+        pics.append(light - blur(light, 12))
+    height, width = pics[0].shape
+    h, w = height // TILES[0], width // TILES[1]
+    window = np.outer(np.hanning(h), np.hanning(w))
+    found = []
+    for i in range(TILES[0]):
+        for j in range(TILES[1]):
+            a, b = (np.fft.rfft2(p[i * h:(i + 1) * h, j * w:(j + 1) * w] * window) for p in pics)
+            cross = a * np.conj(b)
+            peak = np.fft.fftshift(np.fft.irfft2(cross / (np.abs(cross) + 1e-9), (h, w)))
+            y, x = np.unravel_index(np.argmax(peak), peak.shape)
+            part = np.clip(peak[max(0, y - 2):y + 3, max(0, x - 2):x + 3], 0, None)     # the peak lies between pixels
+            ys, xs = np.mgrid[max(0, y - 2):max(0, y - 2) + part.shape[0], max(0, x - 2):max(0, x - 2) + part.shape[1]]
+            total = part.sum() + 1e-9
+            found.append(((j + 0.5) / TILES[1] - 0.5, (i + 0.5) / TILES[0] - 0.5,
+                          float((xs * part).sum() / total) - w // 2, float((ys * part).sum() / total) - h // 2, float(total)))
+    u, v, dx, dy, sure = np.array(found).T
+    out = []
+    for at, moved, size in ((u, dx, width), (v, dy, height)):
+        good = np.clip(sure, 0, 1) ** 2
+        for _ in range(5):                      # pieces that disagree with the others lose their weight
+            line = np.linalg.lstsq(np.stack([good, good * at], 1), moved * good, rcond=None)[0]
+            miss = np.abs(line[0] + line[1] * at - moved)
+            good = np.clip(sure, 0, 1) ** 2 / (1 + (miss / 0.5) ** 2)
+        if (miss < 1.5).mean() < 0.4:
+            return None
+        out += [float(line[0] / size), float(line[1] / size)]
+    return tuple(out)
+
+
 def grid_lab(rgb, nx, ny):
     """Lab of block averages, plus the spread of L inside each block."""
     return lab(np.clip(resize(rgb, nx, ny), 0, 1))

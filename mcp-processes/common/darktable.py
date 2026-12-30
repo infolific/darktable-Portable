@@ -10,6 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
+import xmp_masks
+
 
 class DarktableError(RuntimeError):
     pass
@@ -66,11 +68,13 @@ class Server:
             raise DarktableError(c.get("text", "darktable error"))
         return base64.b64decode(c["data"]) if c["type"] == "image" else json.loads(c["text"])
 
-    def open(self, path):
+    def open(self, path, keep_edit=False):
+        """(image id, history). The photo starts from darktable's defaults, or with keep_edit from its sidecar."""
         r = self.tool("import_images", paths=[path])["images"][0]
         if "imgid" not in r:
             raise DarktableError(r.get("error") or "darktable can't open this file")
-        self.tool("reset_history", imgid=r["imgid"])
+        if not keep_edit:
+            self.tool("reset_history", imgid=r["imgid"])
         self.tool("image_stats", input={"imgid": r["imgid"]}, width=64, height=64)
         return r["imgid"], self.tool("get_history", imgid=r["imgid"])
 
@@ -84,17 +88,18 @@ class Server:
 
 class Photo:
     """One photo open in every worker, always rendered as defaults + a complete stack. allowed names the only darktable
-    modules a stack may set."""
+    modules a stack may set. With like, another Photo of the same picture, a stack goes on top of the edit in the
+    photo's sidecar instead, and like tells the defaults."""
 
-    def __init__(self, servers, path, allowed):
+    def __init__(self, servers, path, allowed, like=None):
         self.allowed = allowed
         self.servers = servers
         with ThreadPoolExecutor(len(servers)) as ex:
-            opened = list(ex.map(lambda s: s.open(path), servers))
+            opened = list(ex.map(lambda s: s.open(path, like is not None), servers))
         self.ids = [o[0] for o in opened]
         self.base = opened[0][1]
         self.n = len(self.base)
-        self.fields = {e["operation"]: e["fields"] for e in self.base}
+        self.fields = like.fields if like else {e["operation"]: e["fields"] for e in self.base}
 
     def render(self, stack, size, worker=0):
         for e in stack:
@@ -114,3 +119,21 @@ class Photo:
         with ThreadPoolExecutor(k) as ex:
             list(ex.map(run, range(k)))
         return out
+
+
+def write_edit(writer, path, stack, allowed, layers=()):
+    """Have darktable write stack to the sidecar beside path, then add layers, exposures limited to masks (see
+    xmp_masks.py). writer is a Server that writes sidecars; it is closed, which finishes the file. Returns how many
+    history steps are darktable's defaults."""
+    try:
+        photo = Photo([writer], path, allowed)
+        photo.render(stack, 200)
+    finally:
+        writer.close()
+    if layers:
+        with open(path + ".xmp", encoding="utf-8", newline="") as f:
+            text = f.read()
+        text = xmp_masks.add_exposures(text, layers)
+        with open(path + ".xmp", "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    return photo.n

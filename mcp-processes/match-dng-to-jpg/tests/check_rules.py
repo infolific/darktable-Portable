@@ -33,7 +33,7 @@ sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
 snap = {f: sha(os.path.join(F, f)) for f in os.listdir(F)}
 data = os.path.join(T, "data")
 quick = matcher.Match.fit
-matcher.Match.fit = lambda self, rounds=1: quick(self, rounds)
+matcher.Match.fit = lambda self, passes=None, search=True: quick(self, ((1, 0, matcher.TONE),), search)
 if len(sys.argv) < 4: matcher.Match.detail = lambda self: None
 app = server.App(exe, data, 1, F)
 L = app.ledger
