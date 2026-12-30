@@ -10,8 +10,7 @@ Jobs that an AI agent does with darktable's MCP server (`darktable-mcp.exe`, dar
 
 | Path | What |
 | --- | --- |
-| `<process>/<process_name>.py` | The launching script: options, the agent's prompt, and starting the agent |
-| `<process>/<process>.cmd` | The same, run with the package's own Python |
+| `<process>/<process>.py` | The launching script: options, the agent's prompt, and starting the agent |
 | `<process>/server.py` | The process's MCP server, and the modules only it uses beside it |
 | `<process>/README.txt` | Its user guide |
 | `<process>/tests/` | `test_*.py` run with pytest and need no darktable; the other checks need the real one |
@@ -26,8 +25,8 @@ Jobs that an AI agent does with darktable's MCP server (`darktable-mcp.exe`, dar
 
 ## Adding a process
 
-1. Make `<process>/` with a launching script, `server.py`, a `.cmd`, `README.txt` and `tests/`, starting from `match-dng-to-jpg/`. The zip picks up every file git tracks, so the build needs no change.
-2. Follow app-templates' `shared/RULES.md` and `command-line/RULES.md`. `--working-folder-path` comes first, every input and output path is an option (`-file-path`, `-folder-path`), and no path is built in or remembered. Unlike in app-templates, a blank `--working-folder-path` is a mistake, not the script's folder: a process stops with exit code 2 and names every path that is missing.
+1. Make `<process>/` with a launching script, `server.py`, `README.txt` and `tests/`, starting from `match-dng-to-jpg/`. The zip picks up every file git tracks, so the build needs no change.
+2. Follow app-templates' `shared/RULES.md` and `command-line/RULES.md`. `--preview` comes first and `--working-folder-path` second (app-templates puts the working folder first), so a script launcher shows them at the top. Every input and output path is an option (`-file-path`, `-folder-path`), and no path is built in or remembered. Unlike in app-templates, a blank `--working-folder-path` is a mistake, not the script's folder: a process stops with exit code 2 and names every path that is missing.
    A process that changes photos starts with a preview (`--preview`, TRUE by default) that changes nothing.
 3. Keep what only that process does in its folder. Move code to `common/` when a second process needs it.
 4. Add it to the table above and its darktable checks to `.github/workflows/mcp-processes.yml`.

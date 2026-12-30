@@ -48,7 +48,7 @@ def own_files():
             continue
         with open(os.path.join(ROOT, *name.split("/")), "rb") as fh:
             data = fh.read().replace(b"\r\n", b"\n")
-        if name.endswith((".cmd", ".txt")):
+        if name.endswith(".txt"):
             data = data.replace(b"\n", b"\r\n")
         yield name, data
 
