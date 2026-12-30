@@ -26,13 +26,14 @@ USE
    Don't end a quoted path with a backslash. To reuse the command, save it as a
    .cmd file of your own (starting with "call" and the full path of
    match-dng-to-jpg.cmd).
-   From a script launcher, run match_dng_to_jpg.py instead, with any Python 3.8
+   From a script launcher, run match-dng-to-jpg.py instead, with any Python 3.8
    or later. It has the same options, and KoboldCpp opens in a window of its own.
 2. When the list is right, add --preview FALSE and run it again.
 3. Wait for the model to load. In the agent window, type: Start
    With --use-ai FALSE there is no model and nothing to type.
 4. If photos have manual or unknown darktable edits, a Yes/No window asks before
-   they are replaced. Only you can answer it, and no answer counts as No.
+   they are replaced. Only you can answer it, and no answer counts as No. To say
+   Yes in advance, add --replace-existing-edits TRUE.
 5. Close the windows when done. For another folder, run it again.
 
 Try it on a copy of a few photos first. Don't have the same photos open in
@@ -56,6 +57,10 @@ OPTIONS (--help lists them too)
   --maximum-photos             edit at most this many photos
   --include-subfolders         TRUE: also the photo folder's subfolders
   --redo-matched               TRUE: also redo photos matched before
+  --replace-existing-edits     for photos edited by hand, or by something unknown:
+                               FALSE (the default): ask during the run
+                               TRUE: replace those edits without asking. The old
+                               XMP files are kept in xmp-backups
   --context-size               KoboldCpp's context size (40960)
   --port                       KoboldCpp's port (5001)
   --start-koboldcpp            with the AI, FALSE: only check the paths and write the
@@ -104,7 +109,8 @@ WHICH XMP FILES IT MAY CHANGE WITHOUT ASKING
 - no sidecar, or a sidecar without darktable edits
 - only darktable's automatic defaults
 - edits this tool made and nobody changed since
-Everything else needs your Yes.
+Everything else needs your Yes, in the window or as --replace-existing-edits TRUE.
+Even then, an edit made while Match is running is left alone.
 
 MODULES IT CAN USE
 exposure, color calibration, AgX, tone equalizer, color balance rgb, crop, rotate

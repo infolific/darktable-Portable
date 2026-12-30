@@ -81,5 +81,13 @@ check("Yes starts fresh", sidecar.classify(C, L)[0] == "tool" and sha(C + ".xmp"
 check("backup kept", any(sha(os.path.join(data, "xmp-backups", f)) == before for f in os.listdir(os.path.join(data, "xmp-backups"))))
 nxt(); edit(D, [{"operation": "exposure", "params": {"exposure": .5}}]); s = sha(D + ".xmp"); step("save_photo")
 check("edit made meanwhile is protected", sha(D + ".xmp") == s)
+edit(C, [{"operation": "exposure", "params": {"exposure": 1}}]); before = sha(C + ".xmp")
+def never(*a): raise AssertionError("asked, though the command line said yes")
+server.ask_person = never; app.choices["replace"] = True
+r = app.start_folder(); check("--replace-existing-edits asks nothing", (r["ready_to_match"], r["need_permission_count"]) == (2, 0), r["next_step"])
+nxt(); step("save_photo"); check("--replace-existing-edits replaces", sidecar.classify(C, L)[0] == "tool" and sha(C + ".xmp") != before)
+check("and backs up", any(sha(os.path.join(data, "xmp-backups", f)) == before for f in os.listdir(os.path.join(data, "xmp-backups"))))
+edit(D, [{"operation": "exposure", "params": {"exposure": .7}}]); s = sha(D + ".xmp"); r, _ = nxt()
+check("but not an edit made after the scan", "Skipped" in r.get("result", "") and sha(D + ".xmp") == s, r)
 app.close(); check("temporary library removed", not os.path.exists(app.temp))
 shutil.rmtree(T, ignore_errors=True); print("ALL PASS" if ok else "SOME FAILED"); sys.exit(not ok)

@@ -10,7 +10,7 @@ def pair(n, dng, jpg):
     Image.open(os.path.join(src, jpg)).convert("RGB").resize((800, 600)).save(os.path.join(F, f"PXL_{n}.RAW-01.COVER.jpg"))
 pair(1, "coffee.png", "coffee.png"); pair(2, "chelsea.png", "astronaut.png"); pair(3, "chelsea.png", "chelsea.png"); pair(4, "coffee.png", "coffee.png")
 def run(*more):
-    r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(H, "..", "match_dng_to_jpg.py"), "--working-folder-path", W, "--photo-folder-path", F,
+    r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(H, "..", "match-dng-to-jpg.py"), "--working-folder-path", W, "--photo-folder-path", F,
                         "--darktable-mcp-file-path", exe, "--use-ai", "FALSE", *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     print(r.stdout, r.stderr, sep="\n"); return r
 xmps = lambda: sorted(os.path.basename(x)[4] for x in glob.glob(os.path.join(glob.escape(F), "*.xmp")))

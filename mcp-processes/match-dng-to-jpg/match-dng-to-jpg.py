@@ -15,8 +15,8 @@ Requirements
   zip has a Python with both, which is used when it is there.
 
 Usage
-  python match_dng_to_jpg.py --photo-folder-path FOLDER --working-folder-path FOLDER [options]
-  python match_dng_to_jpg.py --preview FALSE --koboldcpp-file-path FILE --model-file-path FILE --vision-model-file-path FILE
+  python match-dng-to-jpg.py --photo-folder-path FOLDER --working-folder-path FOLDER [options]
+  python match-dng-to-jpg.py --preview FALSE --koboldcpp-file-path FILE --model-file-path FILE --vision-model-file-path FILE
       --darktable-mcp-file-path FILE --photo-folder-path FOLDER --working-folder-path FOLDER [options]
   match-dng-to-jpg.cmd takes the same options and runs this script with the package's own Python.
 
@@ -43,7 +43,7 @@ from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.1.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "1.2.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-30"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -138,6 +138,10 @@ def make_parser() -> ArgumentParser:
                         help="also match the photos in the photo folder's subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also redo photos matched before, instead of leaving them out")
+    parser.add_argument("--replace-existing-edits", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
+                        help="for photos edited before by hand, or by something that can't be told\n"
+                             "TRUE: replace those edits without asking. The old XMP files are backed up first\n"
+                             "FALSE: ask in a Yes/No window during the run")
     parser.add_argument("--start-date", metavar="DATE", type=selection.iso_date,
                         help="only photos taken on or after this day, YYYY-MM-DD, by the capture date in the DNG "
                              "(blank: no start)")
@@ -182,7 +186,8 @@ def server_command(paths: dict, folder: str, args) -> list:
     options = {"--working-folder-path": folder, "--darktable-mcp-file-path": paths["--darktable-mcp-file-path"],
                "--photo-folder-path": paths["--photo-folder-path"],
                "--include-subfolders": "TRUE" if args.include_subfolders else "FALSE",
-               "--redo-matched": "TRUE" if args.redo_matched else "FALSE", "--start-date": args.start_date,
+               "--redo-matched": "TRUE" if args.redo_matched else "FALSE",
+               "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
                "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--model-name": model_name,
                "--use-ai": "TRUE" if ai(args) else "FALSE"}
     # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so without KoboldCpp in between, pass this script's encoding on
@@ -203,7 +208,7 @@ def select(paths: dict, args) -> selection.Selection:
     except DataFileLocked as exc:
         fail(str(exc))
     return selection.Selection(paths["--photo-folder-path"], ledger, bool(args.include_subfolders), bool(args.redo_matched),
-                               args.start_date, args.end_date, args.maximum_photos or 0)
+                               args.start_date, args.end_date, args.maximum_photos or 0, bool(args.replace_existing_edits))
 
 
 def show_preview(paths: dict, args, chosen: selection.Selection):
@@ -244,7 +249,8 @@ def main():
     if preview:
         show_preview(paths, args, chosen)
         sys.exit(EXIT_OK)
-    note(f"To edit: {len(chosen.ready)}. Needing your permission: {len(chosen.permission)}. "
+    edited = "Edits to replace" if chosen.replace else "Needing your permission"
+    note(f"To edit: {len(chosen.ready)}. {edited}: {len(chosen.permission)}. "
          f"Matched before: {len(chosen.matched)}.")
     if not chosen.ready and not chosen.permission:
         note("There is nothing to edit. Run it with --preview TRUE to see why.")
