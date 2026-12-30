@@ -63,6 +63,9 @@ COLORS = {f"{color}_{what}": ("colorequal", f"{field}_{color}", start, step, low
 ADJUSTABLE = tuple(P)
 P.update(COLORS)
 EVERY = [*TONE, *COLORS]
+# only looks.py moves these
+P.update({"look_brightness": ("agx", "look_brightness", None, 0.1, 0.3, 3), "look_saturation": ("agx", "look_saturation", None, 0.1, 0, 2),
+          "look_shadows": ("colorbalancergb", "shadows_Y", 0, 0.1, -1, 1)})
 # Neighboring sliders of the tone equalizer may differ by this much, in EV. A bigger drop cancels the contrast of what it
 # falls on: bright leaves turned into flat, cut-out patches.
 LOCAL = [k for k in P if k.startswith("local_")]
@@ -183,6 +186,15 @@ class Match:
         """A render of the whole DNG, big enough to judge it by: smaller ones come out up to a pixel off."""
         return self.photo.render(self.stack(v), min(FULL_SIZE, max(self.jpg_full.size)))
 
+    def previews(self, settings):
+        """Quick renders at several settings, for what doesn't need the whole DNG."""
+        return self.quick.render_many([self.stack(v) for v in settings], FIT_SIZE)
+
+    @staticmethod
+    def within(slider, value):
+        """value, kept in the slider's range."""
+        return float(np.clip(value, *P[slider][4:6]))
+
     def _check(self):
         if self.cancelled():
             raise Cancelled()
@@ -279,7 +291,7 @@ class Match:
         return np.concatenate([q, steep, (d * w).ravel() / np.sqrt(d[..., 0].size) * 3, np.array(prior) * 0.12])
 
     def _residuals(self, settings):
-        return [self._residual(i, v) for i, v in zip(self.quick.render_many([self.stack(v) for v in settings], FIT_SIZE), settings)]
+        return [self._residual(i, v) for i, v in zip(self.previews(settings), settings)]
 
     def fit(self, passes=((6, 3, TONE), (6, 1, EVERY), (4, 0, EVERY)), search=True):
         """Set the brightness and color sliders. Each pass (rounds, times, sliders) corrects the quick renders against a
@@ -349,7 +361,7 @@ class Match:
         v = self.values
         before = self._aim(v)
         tries = [dict(v, exposure=v["exposure"] + e) for e in areas.EXPOSURES]
-        light = np.stack([self._features(i)[0][..., 0] for i in self.quick.render_many([self.stack(t) for t in tries], FIT_SIZE)])
+        light = np.stack([self._features(i)[0][..., 0] for i in self.previews(tries)])
         ev, reacts = areas.needed(light + self.offset[0][..., 0], self.want[0][..., 0])
         try:
             sensor = self.copies.sensor()

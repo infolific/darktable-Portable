@@ -55,6 +55,7 @@ OPTIONS (--help lists them too)
   --start-date, --end-date     only photos taken from and up to these days, both
                                included, as YYYY-MM-DD. For one day, give it twice
   --maximum-photos             edit at most this many photos
+  --light, --color, --detail   looks to add to every match (see LOOKS)
   --use-ai                     TRUE (the default): the AI checks each match
                                FALSE: save each match as measured
   --start-koboldcpp            with the AI, FALSE: only check the paths and write the
@@ -73,6 +74,27 @@ CHOOSING PHOTOS
 - --maximum-photos takes photos in the order of their names, those that need no
   permission first. Matched photos are left alone, so the next run continues
   where the last one stopped.
+
+LOOKS
+Match makes each DNG look like its JPG. Looks are for when you want something
+different from the JPG. They are added after the match, and the three options can be
+mixed. All are "as the JPG" unless you choose one.
+  --light                      bright: lighter, with the brightest parts protected
+                               open shadows: lifts dark areas, leaves the rest alone
+                               moody: a bit darker, with deeper shadows and calmer
+                               color
+  --color                      vivid: stronger colors, mostly the weaker ones
+                               warm: a little more yellow
+                               cool: a little more blue
+  --detail                     crisp: sharper than the JPG, with more local
+                               contrast. Brings out noise too
+                               soft: gentler fine detail, for people
+In a Command Prompt, put quotes around a value with spaces: --light "open shadows".
+- For less of the phone's look, mix moody and soft.
+- To try another look on photos you matched before, add --redo-matched TRUE.
+- The AI compares the match with the JPG before the looks are added.
+- To take off a --light look in darktable, set AgX's brightness and saturation back
+  to 1, and the luminance of the shadows in color balance rgb's 4 ways tab to 0.
 
 WITHOUT THE AI
 - Photos whose framing doesn't line up with the JPG are skipped, since nobody
@@ -115,6 +137,7 @@ open in Excel during a run, the new lines wait in "Match DNG to JPG report
 - Framing: 1 is a perfect fit. Under 0.5, the two may be different pictures.
 - Fine sharpness %: 100 is as sharp as the JPG.
 - Masked areas: how many soft ellipses Match added (see THE MASKS).
+- Look: the looks added. All the numbers tell the match without them.
 - ISO, Exposure set, Denoise set: a high ISO or exposure with no denoise is worth
   a look at 100% for noise.
 - Changes by the AI: with the differences, shows whether the AI improved the match.

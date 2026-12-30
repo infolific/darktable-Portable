@@ -16,6 +16,7 @@ sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 import copies  # noqa: E402
 import darktable  # noqa: E402
 import imaging  # noqa: E402
+import looks  # noqa: E402
 import matcher  # noqa: E402
 import selection  # noqa: E402
 import sidecar  # noqa: E402
@@ -40,18 +41,19 @@ WORST, BRIGHTNESS, SHADOWS, MIDTONES, HIGHLIGHTS = ("Difference, worst 5%", "Bri
                                                     "Highlights brightness")
 GREEN_RED, BLUE_YELLOW, COLORFUL = "Green to red", "Blue to yellow", "Colorfulness"
 FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE = "Framing", "Fine sharpness %", "ISO", "Exposure set", "Denoise set"
-MASKED = "Masked areas"
+MASKED, LOOK = "Masked areas", "Look"
 NAME, NOTE = "Edit name", "Note"
 COLUMNS = (RUN, PHOTO, FOLDER, TAKEN, RESULT, CHECK, LIGHTEN, DARKEN, BEFORE, AUTOMATIC, FINAL, WORST, CHANGES, BRIGHTNESS, SHADOWS,
-           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, NAME, NOTE)
+           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, LOOK, NAME, NOTE)
 ACCEPTABLE = 5       # an average difference above this is worth a look
 SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
 
 
 class App:
-    def __init__(self, exe, data, workers, folder, model="AI", **choices):
-        """choices are Selection's: recursive, redo, start, end, limit and replace."""
-        self.model = model
+    def __init__(self, exe, data, workers, folder, model="AI", look=(), **choices):
+        """look holds the names of the looks to add to every match. choices are Selection's: recursive, redo, start, end, limit
+        and replace."""
+        self.model, self.look = model, list(look)
         self.folder, self.choices = folder, choices
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
@@ -135,7 +137,7 @@ class App:
                           HIGHLIGHTS: zone("highlights"), GREEN_RED: m.score["green_red"], BLUE_YELLOW: m.score["blue_yellow"],
                           COLORFUL: round(colorful, 1), FRAMING: round(m.similarity, 2), SHARPNESS: m.sharpness or "",
                           EXPOSURE: round(m.values["exposure"], 2), DENOISE: round(m.values["denoise"], 2),
-                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers)})
+                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers), LOOK: ", ".join(self.look) if result == "Saved" else ""})
         self.report_file.add(**cells)
 
     def ask_permission(self):
@@ -250,6 +252,8 @@ class App:
             d["fine_sharpness_percent_of_jpg"] = m.sharpness
         if m.warnings:
             d["warnings"] = m.warnings
+        if self.look:
+            d["look_the_user_chose"] = f"{', '.join(self.look)}. It is added when the photo is saved, so judge the match without it."
         d["next_step"] = ("Look at the picture. If the DNG looks like the JPG, call save_photo. If something is clearly off, "
                           "call adjust_photo at most 3 times, then save_photo. Use skip_photo only if the two are different pictures.")
         return d, imaging.comparison(m.jpg_view, m.image)
@@ -336,25 +340,29 @@ class App:
 
 
 def write_sidecar(app, dng, m):
-    """darktable writes the edit; only its darktable part is then put into the existing sidecar, if there is one. Returns (the
-    edit's name, how many history steps are darktable's defaults)."""
+    """darktable writes the edit, the looks included; only its darktable part is then put into the existing sidecar, if
+    there is one. Returns (the edit's name, how many history steps are darktable's defaults)."""
     p = sidecar.path_for(dng)
     original = app.fingerprint(dng)
     name = f"{app.model} Edits {time.strftime('%Y-%m-%d %H:%M')}"
+    values, image = m.values, m.image
+    if app.look:
+        values = looks.apply(m, app.look)
+        image = m.whole(values)
     app.last_backup = sidecar.backup(dng, os.path.join(app.data, "xmp-backups"))
     # written beside a copy, so that nothing of an older edit gets into it, such as its masks
     folder = tempfile.mkdtemp(prefix="save-", dir=app.temp)
     try:
         copy = shutil.copyfile(dng, os.path.join(folder, os.path.basename(dng)))
-        defaults = darktable.write_edit(app.writer(), copy, m.stack(), matcher.ALLOWED, m.layers)
+        defaults = darktable.write_edit(app.writer(), copy, m.stack(values), matcher.ALLOWED, m.layers)
         with open(sidecar.path_for(copy), "rb") as f:
             fresh = f.read()
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     try:
         sidecar.write_atomic(p, sidecar.merge(original or fresh, fresh, name))
-        # prove that darktable reads the saved sidecar back as the picture that was approved
-        size = max(m.image.shape[:2])
+        # prove that darktable reads the saved sidecar back as the same picture
+        size = max(image.shape[:2])
         check = darktable.Server(app.exe, os.path.join(app.temp, f"check{time.time_ns()}"), app.dtlog)
         try:
             i = check.tool("import_images", paths=[dng])["images"][0]["imgid"]
@@ -362,7 +370,7 @@ def write_sidecar(app, dng, m):
             got = imaging.arr(imaging.Image.open(imaging.io.BytesIO(png)).convert("RGB"))
         finally:
             check.close()
-        if got.shape != m.image.shape or imaging.difference(got, m.image)[0]["average"] > 0.5:
+        if got.shape != image.shape or imaging.difference(got, image)[0]["average"] > 0.5:
             raise RuntimeError("the saved edit didn't look the same when darktable read it back")
     except BaseException:
         if original:
@@ -417,6 +425,9 @@ def make_parser():
     parser.add_argument("--start-date", metavar="DATE", type=selection.iso_date, help="no photos taken before it")
     parser.add_argument("--end-date", metavar="DATE", type=selection.iso_date, help="no photos taken after it")
     parser.add_argument("--maximum-photos", metavar="COUNT", type=number(1, 1000000, int), help="edit at most this many")
+    parser.add_argument("--light", choices=("as the JPG", "bright", "open shadows", "moody"), default="as the JPG", help="a look to add")
+    parser.add_argument("--color", choices=("as the JPG", "vivid", "warm", "cool"), default="as the JPG", help="a look to add")
+    parser.add_argument("--detail", choices=("as the JPG", "crisp", "soft"), default="as the JPG", help="a look to add")
     parser.add_argument("--model-name", metavar="NAME", default="AI", help="names the edits")
     parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: answer an MCP client. FALSE: match and save every photo without one")
@@ -472,9 +483,9 @@ def main():
     paths = checked_paths(parser, args, {"--working-folder-path": "folder", "--darktable-mcp-file-path": "file",
                                          "--photo-folder-path": "folder"})
     app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), 1,
-              paths["--photo-folder-path"], args.model_name, recursive=args.include_subfolders, redo=args.redo_matched,
-              start=args.start_date, end=args.end_date, limit=args.maximum_photos or 0,
-              replace=args.replace_existing_edits)
+              paths["--photo-folder-path"], args.model_name, launcher.chosen_looks(args),
+              recursive=args.include_subfolders, redo=args.redo_matched, start=args.start_date, end=args.end_date,
+              limit=args.maximum_photos or 0, replace=args.replace_existing_edits)
     try:
         if args.use_ai is False:
             sys.exit(run_without_ai(app))

@@ -42,7 +42,7 @@ from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.4.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "1.5.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-30"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -154,6 +154,21 @@ def make_parser() -> ArgumentParser:
                         help="only photos taken on or before this day, YYYY-MM-DD (blank: no end)")
     parser.add_argument("--maximum-photos", metavar="COUNT", type=number(1, 1000000, int),
                         help="edit at most this many photos, in the order of their names (blank: all)")
+    parser.add_argument("--light", choices=("as the JPG", "bright", "open shadows", "moody"), default="as the JPG",
+                        help="a look to add once the photo matches its JPG. --light, --color and --detail can be mixed\n"
+                             "bright: lighter, with the brightest parts protected\n"
+                             "open shadows: lifts dark areas and leaves the rest alone\n"
+                             "moody: a bit darker, with deeper shadows and calmer color")
+    parser.add_argument("--color", choices=("as the JPG", "vivid", "warm", "cool"), default="as the JPG",
+                        help="a look to add once the photo matches its JPG\n"
+                             "vivid: stronger colors, mostly the weaker ones\n"
+                             "warm: a little more yellow\n"
+                             "cool: a little more blue")
+    parser.add_argument("--detail", choices=("as the JPG", "crisp", "soft"),
+                        default="as the JPG",
+                        help="a look to add once the photo matches its JPG\n"
+                             "crisp: sharper than the JPG, with more local contrast. Brings out noise too\n"
+                             "soft: gentler fine detail, for people")
     parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: the AI looks at each match before saving it, and can adjust it\n"
                              "FALSE: save each match as measured, without KoboldCpp or a model. Photos whose framing "
@@ -179,6 +194,11 @@ def ai(args) -> bool:
     return args.use_ai is not False
 
 
+def chosen_looks(args) -> list:
+    """The looks to add to every match, from the options for them."""
+    return [look for look in (args.light, args.color, args.detail) if look and look != "as the JPG"]
+
+
 def server_command(paths: dict, folder: str, args) -> list:
     """The command that starts server.py. --name=VALUE, so a value can start with a hyphen."""
     model_name = os.path.splitext(os.path.basename(paths["--model-file-path"]))[0] if ai(args) else "Match"
@@ -187,7 +207,8 @@ def server_command(paths: dict, folder: str, args) -> list:
                "--include-subfolders": "TRUE" if args.include_subfolders else "FALSE",
                "--redo-matched": "TRUE" if args.redo_matched else "FALSE",
                "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
-               "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--model-name": model_name,
+               "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--light": args.light,
+               "--color": args.color, "--detail": args.detail, "--model-name": model_name,
                "--use-ai": "TRUE" if ai(args) else "FALSE"}
     # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so without KoboldCpp in between, pass this script's encoding on
     utf8 = "1" if ai(args) or (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
@@ -244,6 +265,8 @@ def main():
     note(f"Working folder: {paths['--working-folder-path']}")
     if args.start_date or args.end_date:
         note(f"Taken:          {args.start_date or 'any day'} to {args.end_date or 'any day'}")
+    if chosen_looks(args):
+        note(f"Look:           {', '.join(chosen_looks(args))}")
     note("")
     if preview:
         show_preview(paths, args, chosen)

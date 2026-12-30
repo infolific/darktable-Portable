@@ -1,7 +1,9 @@
 """Runs the launching script without the AI, with a real darktable-mcp. Usage: check_without_ai.py <darktable-mcp> <photos>"""
-import csv, glob, os, subprocess, sys, tempfile
+import csv, glob, io, os, subprocess, sys, tempfile
 H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H)
-import mkdng
+sys.path[:0] = [os.path.dirname(H), os.path.join(os.path.dirname(H), "..", "common")]
+import darktable, imaging, mkdng
+import numpy as np
 from PIL import Image
 exe, src = sys.argv[1:3]
 T = tempfile.mkdtemp(prefix="no ai \u00e9 "); F = os.path.join(T, "photos"); W = os.path.join(T, "work"); os.makedirs(F)
@@ -38,7 +40,20 @@ assert rows["1"]["Edit name"].startswith("Match Edits 20") and "framing" in rows
 r = run("--preview", "FALSE", "--maximum-photos", "1"); assert r.returncode == 0 and len(read()) == 4 and read()[3]["Photo"][4] == "2", read()
 r = run(); assert "left alone: 2" in r.stdout and "Will be edited: 2" in r.stdout
 for n in (1, 2, 4): os.remove(os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng"))
-r = run("--preview", "FALSE", "--redo-matched", "TRUE"); assert r.returncode == 0 and "Saved 1," in r.stdout
+def shown():
+    """Photo 3 as its sidecar develops it: (brightness, chroma, strength of its edges)."""
+    s = darktable.Server(exe, os.path.join(T, "look"), open(os.path.join(T, "look.log"), "wb"))
+    try:
+        i = s.tool("import_images", paths=[os.path.join(F, "PXL_3.RAW-02.ORIGINAL.dng")])["images"][0]["imgid"]
+        a = imaging.arr(Image.open(io.BytesIO(s.tool("render", input={"imgid": i}, width=800, height=800))).convert("RGB"))
+    finally:
+        s.close()
+    c = imaging.lab(a); return c[..., 0].mean(), np.hypot(c[..., 1], c[..., 2]).mean(), imaging.edges(a)[0]
+was = shown(); r = run("--preview", "FALSE", "--redo-matched", "TRUE", "--light", "bright", "--color", "vivid", "--detail", "crisp")
+assert r.returncode == 0 and "Saved 1," in r.stdout and "Look:           bright, vivid, crisp" in r.stderr + r.stdout
+now = shown(); print("bright, vivid, crisp:", was, "->", now); assert now[0] > was[0] + 3 and now[1] > was[1] * 1.1 and now[2] > was[2] * 1.1
+last = read()[-1]; assert last["Look"] == "bright, vivid, crisp" and rows["3"]["Look"] == "", last
+assert abs(float(last["Difference, final"]) - float(rows["3"]["Difference, final"])) < 0.3, last     # the numbers tell the match without the looks
 assert xmp(3).count('multi_name="JPG match lighten"') == 1   # the old edit's masks are gone
 assert not os.listdir(os.path.join(W, "tmp"))
 print("WITHOUT AI PASS")
