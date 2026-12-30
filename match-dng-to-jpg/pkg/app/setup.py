@@ -15,6 +15,7 @@ Workflow:
 4. Look at the picture: target JPG on the left, DNG in the middle, difference map on the right. Read the numbers too.
    Negative brightness means the DNG is too dark, positive too bright. An average difference under 3 is close, under 5 is acceptable.
 5. The automatic match is usually right, so normally call save_photo at once. Only if you clearly see a remaining difference, call adjust_photo with small steps, at most 3 times.
+   Fine sharpness was measured at full size and can't be judged from the picture, so leave the sharpen_, detail_ and denoise settings alone.
 6. Call save_photo, then next_photo, and repeat until it says finished. Don't stop to ask between photos.
 7. If a warning says the framing doesn't line up and the pictures show different scenes, call skip_photo.
 8. At the end, give a short summary: saved, skipped and why.

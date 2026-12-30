@@ -48,8 +48,8 @@ Everything else needs your Yes.
 
 MODULES IT CAN USE
 exposure, color calibration, AgX, tone equalizer, color balance rgb, crop, rotate
-and perspective, demosaic (capture sharpening), contrast & texture, lens
-correction, denoise (profiled). White balance stays at "as shot". darktable's own
+and perspective, demosaic (capture sharpening), contrast & texture, contrast
+equalizer (fine sharpening), lens correction, denoise (profiled). White balance stays at "as shot". darktable's own
 technical modules stay at their defaults.
 
 IF SOMETHING GOES WRONG

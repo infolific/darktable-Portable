@@ -184,6 +184,33 @@ def bands(rgb, levels=3):
     return np.array(out)
 
 
+TONE_WEIGHTS = np.array([0.5, 0.4, 0.4, 0.5, 0.8, 1.0, 1.2, 1.2], dtype=np.float32)
+
+
+def tones(rgb):
+    """Brightness of the darkest 2%, middle and brightest parts of the picture."""
+    return np.percentile(lab(rgb)[..., 0], [2, 25, 50, 80, 90, 95, 98, 99.5])
+
+
+def _bands(rgb, n):
+    y = lab(rgb)[..., 0]
+    for _ in range(n):
+        h, w = y.shape[0] // 2 * 2, y.shape[1] // 2 * 2
+        half = resize(y, w // 2, h // 2) if (h, w) == y.shape else resize(y[:h, :w], w // 2, h // 2)
+        yield np.abs(y[:h, :w] - np.kron(half, np.ones((2, 2))))
+        y = half
+
+
+def edges(rgb):
+    """Edge strength at the two finest scales. The strongest 5% are edges; noise hardly reaches them."""
+    return np.array([np.percentile(b, 95) for b in _bands(rgb, 2)]) + 0.1
+
+
+def grain(rgb):
+    """Noise level: the typical pixel-to-pixel difference, ignoring edges."""
+    return float(np.median(next(_bands(rgb, 1))))
+
+
 def comparison(jpg, dng, width=560):
     """One JPEG for the agent: target, current DNG, and a difference map."""
     h = round(width * jpg.shape[0] / jpg.shape[1])

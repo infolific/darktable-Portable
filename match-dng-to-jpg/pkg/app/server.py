@@ -174,7 +174,7 @@ class App:
                 m = matcher.Match(darktable.Photo(self.get_servers(), dng), imaging.load_jpg(jpg),
                                   lambda: j["cancel"] or self.stopping, lambda s: j.update(status=s))
                 m.run()
-                self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']} in {time.time() - t:.0f}s")
+                self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']}, fine sharpness {m.sharpness}% of the JPG, in {time.time() - t:.0f}s")
                 return m
             j["future"] = self.pool.submit(work)
         return self.jobs[i]
@@ -220,6 +220,8 @@ class App:
         d = {"photo": os.path.basename(self.queue[self.pos][0]), "number": f"{self.pos + 1} of {len(self.queue)}",
              "difference_before": m.score_before["average"], "difference_now": m.score, "by_brightness": m.zones,
              "settings": {k: round(v, 3) for k, v in m.values.items()}, "framing_similarity": round(m.similarity, 2)}
+        if m.sharpness:
+            d["fine_sharpness_percent_of_jpg"] = m.sharpness
         if m.warnings:
             d["warnings"] = m.warnings
         d["next_step"] = ("Look at the picture. If the DNG looks like the JPG, call save_photo. If something is clearly off, "

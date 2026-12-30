@@ -8,7 +8,7 @@ from PIL import Image
 exe, src = sys.argv[1:3]
 T = tempfile.mkdtemp(prefix="match test é ")
 F = os.path.join(T, "photos"); os.makedirs(F)
-SZ = (800, 600)
+SZ = (1200, 900) if len(sys.argv) > 3 else (800, 600)
 def pair(n, img, jpg=True):
     d = os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng"); mkdng.make(os.path.join(src, img), d, size=SZ)
     if jpg: Image.open(os.path.join(src, img)).convert("RGB").resize(SZ, Image.LANCZOS).save(os.path.join(F, f"PXL_{n}.RAW-01.COVER.jpg"), quality=93)
@@ -48,6 +48,7 @@ def nxt():
         if "Still working" not in d.get("status", ""): return d, o
 d, o = nxt()
 check("first photo", d["difference_now"]["average"] < d["difference_before"], (d["difference_before"], d["difference_now"]["average"]))
+first_sharp = d.get("fine_sharpness_percent_of_jpg") or 0
 check("picture size", len(o[1]["data"]) < 400000, len(o[1]["data"]))
 try: step("adjust_photo", changes={"filmicrgb.contrast": 1}); check("other modules refused", False)
 except ValueError: check("other modules refused", True)
@@ -66,6 +67,7 @@ used = {li.get(sidecar.DT + "operation") for li in ET.parse(A + ".xmp").getroot(
 ops = lambda p: [li.get(sidecar.DT + "operation") for li in ET.parse(p).getroot().iter(sidecar.RDF + "li") if li.get(sidecar.DT + "operation")]
 hist = ops(A + ".xmp"); n = hist.index("gamma"); print("history:", hist)
 check("defaults come first", len(hist) > len(set(hist)) and set(hist[:len(set(hist)) - 2]) >= {"rawprepare", "colorin", "colorout", "gamma"})
+if len(sys.argv) > 3: check("fine sharpening saved and measured", "atrous" in hist and 80 <= (d.get("fine_sharpness_percent_of_jpg") or first_sharp) <= 125, first_sharp)
 print("modules in history:", sorted(used)); check("no other tone mapper", not used & {"sigmoid", "filmicrgb"})
 edit(D, [{"operation": "exposure", "params": {"exposure": 1}}])
 name = ET.parse(D + ".xmp").getroot().find(".//" + sidecar.RDF + "Description").get(sidecar.DT + "version_name")

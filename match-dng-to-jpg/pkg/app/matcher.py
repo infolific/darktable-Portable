@@ -12,7 +12,7 @@ P = {
     "illuminant_y": ("channelmixerrgb", "y", None, 0.006, 0.22, 0.5),
     "contrast": ("agx", "curve_contrast_around_pivot", None, 0.25, 0.8, 7),
     "toe": ("agx", "curve_toe_power", None, 0.25, 0.5, 6),
-    "shoulder": ("agx", "curve_shoulder_power", None, 0.35, 0.5, 8),
+    "shoulder": ("agx", "curve_shoulder_power", None, 0.35, 0.5, 10),
     "black_exposure": ("agx", "range_black_relative_ev", None, 0.6, -16, -4),
     "white_exposure": ("agx", "range_white_relative_ev", None, 0.4, 2, 12),
     "color_purity": ("agx", "master_outset_ratio", None, 0.15, 0.2, 2),
@@ -40,10 +40,12 @@ P = {
     "detail_coarse": ("contrastntexture", "gain_coarse", 0, 0.2, -0.8, 2),
     "detail_medium": ("contrastntexture", "gain_medium", 0, 0.2, -0.8, 2),
     "detail_fine": ("contrastntexture", "gain_fine", 0, 0.2, -0.8, 2),
+    # contrast equalizer brightness curve: 0 is flat, 1 is the top of the graph
+    "sharpen_fine": ("atrous", "fine", 0, 0.15, -0.5, 1), "sharpen_medium": ("atrous", "medium", 0, 0.1, -0.5, 0.8),
     "denoise": ("denoiseprofile", "strength", 0, 0.3, 0, 3),
     "capture_sharpening": ("demosaic", "cs_enabled", 0, 1, 0, 1),
 }
-TONE = [k for k in P if not k.startswith("detail_") and k not in ("denoise", "capture_sharpening")]
+TONE = [k for k in P if not k.startswith(("detail_", "sharpen_")) and k not in ("denoise", "capture_sharpening")]
 FIT_SIZE = 360
 
 
@@ -59,7 +61,7 @@ class Match:
         self.progress = progress
         self.geometry = []
         self.warnings = []
-        self._blob = None
+        self._blob = self._eq = self.sharpness = None
         f = photo.fields
         if "agx" not in f:
             raise RuntimeError("darktable didn't apply AgX to this file, so it may not be a raw DNG")
@@ -71,7 +73,7 @@ class Match:
         v = v or self.values
         mods = {}
         for k, (m, fld, *_r) in P.items():
-            if m in ("tint", "denoiseprofile", "demosaic", "mix", "channelmixerrgb"):
+            if m in ("tint", "denoiseprofile", "demosaic", "mix", "channelmixerrgb", "atrous"):
                 continue
             if m in ("contrastntexture",) and not any(v[d] for d in ("detail_coarse", "detail_medium", "detail_fine")):
                 continue
@@ -85,8 +87,28 @@ class Match:
             out.append({"operation": "demosaic", "params": {"cs_enabled": 1}})
         if v["denoise"] > 0:
             out.append({"operation": "denoiseprofile", "params": {"strength": float(v["denoise"])}})
+        if abs(v["sharpen_fine"]) > 0.01 or abs(v["sharpen_medium"]) > 0.01:
+            out.append({"operation": "atrous", "blob_hex": self._equalizer(v)})
         out.append({"operation": "channelmixerrgb", "blob_hex": self._calibration(v)})
         return out + [{"operation": m, "params": p} for m, p in mods.items()]
+
+    def _equalizer(self, v):
+        """The contrast equalizer's curves are arrays too. Only the luma curve is raised; edges get halo protection."""
+        if self._eq is None:
+            sc = self.photo.servers[0].tool("module_schema", operation="atrous")
+            at = {f["name"]: f["offset"] for f in sc["fields"]}
+            if sc["params_size"] != 248 or at["y[0][0]"] - at["x[0][0]"] != 120:
+                raise RuntimeError("this darktable version changed the contrast equalizer")
+            self._eq = at
+        at, blob = self._eq, bytearray(248)
+        struct.pack_into("<i", blob, at["octaves"], 6)
+        struct.pack_into("<f", blob, at["mix"], 1.0)
+        f, m = v["sharpen_fine"], v["sharpen_medium"]
+        y = [[0.5, 0.5, 0.5, 0.5 + m * 0.25, 0.5 + (m + f) * 0.25, 0.5 + f * 0.5], [0.5] * 6, [0.5] * 6, [0.0] * 6, [0.0] * 6]
+        for c in range(5):
+            struct.pack_into("<6f", blob, at["x[0][0]"] + 24 * c, *[k / 5 for k in range(6)])
+            struct.pack_into("<6f", blob, at["y[0][0]"] + 24 * c, *[min(1, max(0, q)) for q in y[c]])
+        return blob.hex()
 
     def _calibration(self, v):
         """darktable-mcp can't name array entries, so fill in the mixer inside darktable's own parameter block."""
@@ -166,16 +188,20 @@ class Match:
         d = imaging.grid_lab(img, nx, ny) - target_lab
         e = np.sqrt((d ** 2).sum(-1, keepdims=True))
         w = 1 / np.sqrt(1 + (e / 12) ** 2)      # local retouches shouldn't steer the global look
+        w = w * (1 + 0.8 * np.clip((target_lab[..., :1] - 75) / 20, 0, 1))
+        # small bright areas vanish in block averages, so compare the brightest and darkest percentiles as well
+        q = (imaging.tones(img) - self.tones) * imaging.TONE_WEIGHTS
         prior = [0.35 * (v[k] - self.start[k]) / P[k][3] for k in TONE]
-        return np.concatenate([(d * w).ravel() / np.sqrt(nx * ny) * 3, np.array(prior) * 0.12])
+        return np.concatenate([q, (d * w).ravel() / np.sqrt(nx * ny) * 3, np.array(prior) * 0.12])
 
-    def fit(self, rounds=9):
+    def fit(self, rounds=7):
         self.progress("matching brightness and color")
         img = self.photo.render(self.stack(), FIT_SIZE)
         h, w = img.shape[:2]
         nx = 40 if w >= h else round(40 * w / h)
         ny = max(4, round(nx * h / w))
-        tgt = imaging.grid_lab(self.target((h, w)), nx, ny)
+        t = self.target((h, w))
+        tgt, self.tones = imaging.grid_lab(t, nx, ny), imaging.tones(t)
         # a quick exposure search gives the full fit a sensible starting point
         opts = [dict(self.values, exposure=float(np.clip(self.values["exposure"] + d, -4, 6))) for d in (-2, -1, 0, 1, 2, 3)]
         imgs = self.photo.render_many([self.stack(o) for o in opts], FIT_SIZE)
@@ -237,49 +263,75 @@ class Match:
                 break
             for k, x in (("detail_medium", ratio[1]), ("detail_coarse", ratio[2])):
                 v[k] = float(np.clip(v[k] + 0.7 * x, P[k][4], P[k][5]))
-        size = 640
-        l, tp, r, b = self.crop
+        plain = dict(v)
         W, H = self.jpg_full.size
-        spots = self._spots(size)
-        combos = [dict(v, capture_sharpening=c, denoise=d) for c in (1, 0) for d in (0, 0.5, 1.2)]
-        jp = [imaging.bands(imaging.arr(self.jpg_full.crop((x, y, x + size, y + size))), 2) for x, y in spots]
-
-        def cost(c):
-            tot = 0
-            for (x, y), j in zip(spots, jp):
-                fx, fy = (r - l) / W, (b - tp) / H
-                crop = {"operation": "crop", "params": {"cx": l + x * fx, "cy": tp + y * fy, "cw": l + (x + size) * fx,
-                                                        "ch": tp + (y + size) * fy, "ratio_n": 0, "ratio_d": 0}}
-                st = [e for e in self.stack(c) if e["operation"] != "crop"] + [crop]
-                im = self.photo.render(st, size)
-                tot += float((np.log(imaging.bands(im, 2) / j) ** 2).sum())
-            return tot + 0.02 * c["denoise"] + 0.03 * (1 - c["capture_sharpening"])
-        if min(W, H) > size * 1.5:
-            costs = []
-            for c in combos:
-                self._check()
-                costs.append(cost(c))
-            v = combos[int(np.argmin(costs))]
+        size = 640
+        if min(W, H) > size * 1.2:
+            v = self._sharpen(v, size)
+        t_diff = lambda c: imaging.difference(self.photo.render(self.stack(c), 1100), t)[0]["average"]
         old = imaging.difference(base, t)[0]["average"]
-        new = imaging.difference(self.photo.render(self.stack(v), 1100), t)[0]["average"]
-        if new <= old + 0.4:
-            self.values = v
+        for c in (v, plain):
+            if t_diff(c) <= old + 0.6:
+                self.values = c
+                self.sharpness = getattr(self, "_sharp", None) if c is v else None
+                break
+
+    def _spot(self, v, x, y, size):
+        """A 100% crop of the DNG, at the same place as the JPG crop at x, y."""
+        W, H = self.jpg_full.size
+        l, tp, r, b = self.crop
+        fx, fy = (r - l) / W, (b - tp) / H
+        crop = {"operation": "crop", "params": {"cx": l + x * fx, "cy": tp + y * fy, "cw": l + (x + size) * fx,
+                                                "ch": tp + (y + size) * fy, "ratio_n": 0, "ratio_d": 0}}
+        return self.photo.render([e for e in self.stack(v) if e["operation"] != "crop"] + [crop], size)
+
+    def _sharpen(self, v, size):
+        """Raise (or lower) fine contrast until edges are as strong as in the JPG at 100%."""
+        busy, calm = self._spots(size)
+        J = {p: imaging.arr(self.jpg_full.crop((p[0], p[1], p[0] + size, p[1] + size))) for p in busy + calm}
+        want = np.mean([np.log(imaging.edges(J[p])) for p in busy], 0)
+        v = dict(v, capture_sharpening=1, denoise=0)
+
+        def solve(v, rounds=5):
+            for _ in range(rounds):
+                self._check()
+                have = np.mean([np.log(imaging.edges(self._spot(v, *p, size))) for p in busy], 0)
+                miss = want - have
+                if abs(miss[0]) < 0.04 and abs(miss[1]) < 0.05:
+                    break
+                for k, x, gain in (("sharpen_fine", miss[0], 0.9), ("sharpen_medium", miss[1], 1.0)):
+                    v[k] = float(np.clip(v[k] + gain * x, P[k][4], P[k][5]))
+            return v
+        v = solve(v)
+        # sharpening also lifts noise: compare a smooth area, and denoise only if the JPG is cleaner there
+        noise_j = np.mean([imaging.grain(J[p]) for p in calm])
+        for d in (0.3, 0.6, 1.0):
+            if np.mean([imaging.grain(self._spot(v, *p, size)) for p in calm]) <= noise_j * 1.35 + 0.15:
+                break
+            v = solve(dict(v, denoise=d), 2)
+        have = np.mean([np.log(imaging.edges(self._spot(v, *p, size))) for p in busy], 0)
+        self._sharp = round(float(np.exp(have - want)[0]) * 100)
+        return v
 
     def _spots(self, size):
-        """The most detailed and the smoothest 100% crops of the JPG, avoiding clipped areas."""
+        """(busy, calm): the most detailed and the smoothest 100% crops of the JPG, avoiding clipped areas."""
         W, H = self.jpg_full.size
-        y = np.asarray(self.jpg_full.convert("L").resize((W // 4, H // 4)), dtype=np.float32)
-        s = size // 4
-        best = []
-        for ty in range(0, max(1, y.shape[0] - s), s):
-            for tx in range(0, max(1, y.shape[1] - s), s):
-                p = y[ty:ty + s, tx:tx + s]
+        y = np.asarray(self.jpg_full.convert("L"), dtype=np.float32)
+        found = []
+        for ty in range(0, H - size + 1, size // 2):
+            for tx in range(0, W - size + 1, size // 2):
+                p = y[ty:ty + size, tx:tx + size]
                 if 25 < p.mean() < 225:
-                    best.append((float(np.abs(np.diff(p, axis=1)).mean()), tx * 4, ty * 4))
-        if not best:
-            return [((W - size) // 2, (H - size) // 2)]
-        best.sort()
-        return list({best[-1][1:], best[0][1:]})
+                    found.append((float(np.abs(np.diff(p[::3], axis=1)).mean()), tx, ty))
+        if not found:
+            c = [((W - size) // 2, (H - size) // 2)]
+            return c, c
+        found.sort()
+        busy = [found[-1][1:]]
+        for _, x, yy in found[::-1]:
+            if len(busy) < 3 and all(max(abs(x - a), abs(yy - b)) >= size for a, b in busy):
+                busy.append((x, yy))
+        return busy, [found[0][1:]]
 
     def run(self):
         self.align()
