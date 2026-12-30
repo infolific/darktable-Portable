@@ -1,22 +1,28 @@
 """MCP server that matches Pixel DNGs to their JPGs with darktable. Standard input/output, one JSON message per line."""
 import base64
 import concurrent.futures as cf
-import ctypes
+import glob
 import json
 import os
 import shutil
 import sys
 import tempfile
-import threading
 import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 import darktable  # noqa: E402
 import imaging  # noqa: E402
+import match_dng_to_jpg as launcher  # noqa: E402
 import matcher  # noqa: E402
 import sidecar  # noqa: E402
+from app_base import ArgumentParser, setup_working_folder, yes_no  # noqa: E402
+from launch import checked_paths  # noqa: E402
+from mcp_stdio import serve  # noqa: E402
+from permission import ask_person  # noqa: E402
+
+APP_NAME = launcher.APP_NAME
 
 WAIT = 140          # KoboldCpp gives up on a tool after 180 seconds
 JPG = (".jpg", ".jpeg")
@@ -56,24 +62,16 @@ def find_pairs(folder, recursive):
     return pairs, alone, unclear
 
 
-def ask_person(text):
-    """A real Yes/No window, so the language model can't grant permission itself. No answer means no."""
-    if os.name != "nt":
-        return False
-    MB_YESNO, ICONQUESTION, DEFBUTTON2, TOPMOST, FOREGROUND = 4, 0x20, 0x100, 0x40000, 0x10000
-    r = ctypes.windll.user32.MessageBoxTimeoutW(None, text, "Match DNG to JPG",
-                                                MB_YESNO | ICONQUESTION | DEFBUTTON2 | TOPMOST | FOREGROUND, 0, WAIT * 1000)
-    return r == 6
-
-
 class App:
-    def __init__(self, exe, data, workers, model="AI"):
+    def __init__(self, exe, data, workers, folder, recursive=False, redo=False, model="AI"):
         self.model = model
+        self.folder, self.recursive, self.redo = folder, recursive, redo
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
-        sessions = os.path.join(data, "temp")
-        shutil.rmtree(sessions, ignore_errors=True)
+        sessions = os.path.join(data, "tmp")
         os.makedirs(sessions, exist_ok=True)
+        for old in glob.glob(os.path.join(glob.escape(sessions), "session-*")):   # left by a run that was killed
+            shutil.rmtree(old, ignore_errors=True)
         self.temp = tempfile.mkdtemp(prefix="session-", dir=sessions)
         self.dtlog = open(os.path.join(data, "darktable.log"), "wb")
         self.logfile = open(os.path.join(data, "log.txt"), "a", encoding="utf-8")
@@ -101,21 +99,18 @@ class App:
         return self.servers
 
     # ---- folder
-    def start_folder(self, folder, recursive=False, redo=False):
-        folder = os.path.abspath(folder.strip().strip('"'))
-        if not os.path.isdir(folder):
-            raise ValueError(f"There is no folder at {folder}")
+    def start_folder(self):
+        folder = self.folder
         for j in self.jobs.values():
             j["cancel"] = True
         self.jobs = {}
-        self.folder = folder
         self.allowed = {}
         self.result = {"saved": [], "skipped": []}
-        pairs, alone, unclear = find_pairs(folder, recursive)
+        pairs, alone, unclear = find_pairs(folder, self.recursive)
         self.queue, self.blocked, done = [], [], 0
         for dng, jpg in pairs:
             kind, why = sidecar.classify(dng, self.ledger)
-            if kind == "tool" and not redo:
+            if kind == "tool" and not self.redo:
                 done += 1
             elif kind in ("manual", "unknown"):
                 self.blocked.append((dng, jpg, kind, why))
@@ -137,7 +132,7 @@ class App:
         more = f"\n  and {len(self.blocked) - 12} more" if len(self.blocked) > 12 else ""
         ok = ask_person(f"These {len(self.blocked)} photos have darktable edits that weren't confirmed as made by this tool:\n\n{shown}{more}"
                         "\n\nReplace those edits with a fresh match to the JPG? The old XMP files are backed up first.\n\n"
-                        "Yes = replace them.   No = leave these photos alone.")
+                        "Yes = replace them.   No = leave these photos alone.", APP_NAME, WAIT)
         if not ok:
             n = len(self.blocked)
             self.blocked = []
@@ -171,7 +166,7 @@ class App:
 
             def work():
                 t = time.time()
-                m = matcher.Match(darktable.Photo(self.get_servers(), dng), imaging.load_jpg(jpg),
+                m = matcher.Match(darktable.Photo(self.get_servers(), dng, matcher.ALLOWED), imaging.load_jpg(jpg),
                                   lambda: j["cancel"] or self.stopping, lambda s: j.update(status=s))
                 m.run()
                 self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']}, fine sharpness {m.sharpness}% of the JPG, in {time.time() - t:.0f}s")
@@ -307,7 +302,7 @@ def write_sidecar(app, dng, m):
     app.last_backup = sidecar.backup(dng, os.path.join(app.data, "xmp-backups"))
     sv = darktable.Server(app.exe, os.path.join(app.temp, f"save{time.time_ns()}"), app.dtlog, write_xmp="after edit")
     try:
-        photo = darktable.Photo([sv], dng)
+        photo = darktable.Photo([sv], dng, matcher.ALLOWED)
         photo.render(m.stack(), 200)
         sv.close()
         with open(p, "rb") as f:
@@ -342,10 +337,7 @@ def schema(props=None, required=()):
 
 
 TOOLS = [
-    ("start_folder", "Scan a folder for Pixel DNG + JPG pairs and queue them for matching. Call this first.",
-     schema({"folder": {"type": "string", "description": "full Windows path"},
-             "recursive": {"type": "boolean", "description": "include subfolders, default false"},
-             "redo": {"type": "boolean", "description": "also redo photos this tool already matched, default false"}}, ["folder"])),
+    ("start_folder", "Scan the photo folder the user chose for Pixel DNG + JPG pairs and queue them for matching. Call this first.", schema()),
     ("ask_permission", "Show the user a Yes/No window about photos that have manual or unknown darktable edits. Only the user can answer it.", schema()),
     ("next_photo", "Match the next queued photo and show the result: the target JPG, the DNG now, and a difference map. "
                    "Differences are average color distance, where under 3 is close. Can take minutes; if it says still working, call it again.", schema()),
@@ -368,39 +360,31 @@ def call(app, name, args):
     return {"content": content}
 
 
+def make_parser():
+    """The options the launching script passes on (see match_dng_to_jpg.py, where each is described)."""
+    parser = ArgumentParser(APP_NAME, description="The MCP server of Match DNG to JPG, started by an MCP client.",
+                            epilog=launcher.brand_line())
+    parser.add_argument("--working-folder-path", metavar="FOLDER", help="settings, backups, logs and temporary files")
+    parser.add_argument("--darktable-mcp-file-path", metavar="FILE", help="darktable-mcp.exe")
+    parser.add_argument("--photo-folder-path", metavar="FOLDER", help="the folder with the DNGs and JPGs")
+    parser.add_argument("--include-subfolders", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
+                        help="also match the photos in its subfolders")
+    parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
+                        help="also redo photos this process matched before")
+    parser.add_argument("--model-name", metavar="NAME", default="AI", help="names the edits")
+    return parser
+
+
 def main():
-    exe, data = sys.argv[1], sys.argv[2]
-    model = sys.argv[3] if len(sys.argv) > 3 else "AI"
-    out = sys.stdout.buffer
-    sys.stdout = sys.stderr
-    app = App(exe, data, 1, model)
+    parser = make_parser()
+    args = parser.parse_args()
+    paths = checked_paths(parser, args, {"--working-folder-path": "folder", "--darktable-mcp-file-path": "file",
+                                         "--photo-folder-path": "folder"})
+    app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), 1,
+              paths["--photo-folder-path"], args.include_subfolders, args.redo_matched, args.model_name)
     try:
-        for line in sys.stdin.buffer:
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if "id" not in msg:
-                continue
-            r = {"jsonrpc": "2.0", "id": msg["id"]}
-            method, p = msg.get("method"), msg.get("params") or {}
-            if method == "initialize":
-                r["result"] = {"protocolVersion": p.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
-                               "serverInfo": {"name": "match-dng-to-jpg", "version": "1.0"}}
-            elif method == "tools/list":
-                r["result"] = {"tools": [dict(name=n, description=d, inputSchema=s) for n, d, s in TOOLS]}
-            elif method == "ping":
-                r["result"] = {}
-            elif method == "tools/call":
-                try:
-                    r["result"] = call(app, p.get("name"), p.get("arguments") or {})
-                except Exception as e:
-                    app.log(traceback.format_exc())
-                    r["result"] = {"isError": True, "content": [{"type": "text", "text": f"Error: {e}"}]}
-            else:
-                r["error"] = {"code": -32601, "message": "Method not found"}
-            out.write(json.dumps(r).encode() + b"\n")
-            out.flush()
+        serve(launcher.APP_ID, launcher.APP_VERSION, TOOLS, lambda name, a: call(app, name, a),
+              lambda e: app.log(traceback.format_exc()))
     finally:
         app.close()
 

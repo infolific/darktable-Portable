@@ -1,0 +1,40 @@
+# MCP processes
+
+Jobs that an AI agent does with darktable's MCP server (`darktable-mcp.exe`, darktable 5.8 or later). Each process has a folder of its own, a launching script that takes every path as a command-line option, and an MCP server that gives the agent only the tools that job needs.
+
+| Process | Does |
+| --- | --- |
+| [`match-dng-to-jpg/`](match-dng-to-jpg/README.txt) | Makes Google Pixel DNGs look like the phone's JPGs, driven by the KoboldCpp agent |
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `<process>/<process_name>.py` | The launching script: options, the agent's prompt, and starting the agent |
+| `<process>/<process>.cmd` | The same, run with the package's own Python |
+| `<process>/server.py` | The process's MCP server, and the modules only it uses beside it |
+| `<process>/README.txt` | Its user guide |
+| `<process>/tests/` | `test_*.py` run with pytest and need no darktable; the other checks need the real one |
+| `common/app_base.py` | Command line, console output, working folder and JSON files: exact copies of [app-templates](https://github.com/infolific/app-templates) blocks |
+| `common/launch.py` | Checking the paths given, choosing the Python for the server |
+| `common/koboldcpp.py` | KoboldCpp's settings files and command line |
+| `common/darktable.py` | Runs `darktable-mcp.exe` on an in-memory library in a temporary folder; `Photo` allows only the modules it is given |
+| `common/sidecar.py` | XMP sidecars: who made the edits, the record of a process's own edits, backups, merging |
+| `common/mcp_stdio.py`, `common/permission.py` | The MCP protocol; the Yes/No window only a person can answer |
+| `tools/build_zip.py` | Builds `mcp-processes.zip`: every process, `common/` and one Python with NumPy and Pillow, in this same layout |
+
+## Adding a process
+
+1. Make `<process>/` with a launching script, `server.py`, a `.cmd`, `README.txt` and `tests/`, starting from `match-dng-to-jpg/`. The zip picks up every file git tracks, so the build needs no change.
+2. Follow app-templates' `shared/RULES.md` and `command-line/RULES.md`. `--working-folder-path` comes first, every input and output path is an option (`-file-path`, `-folder-path`), and no path is built in or remembered.
+3. Keep what only that process does in its folder. Move code to `common/` when a second process needs it.
+4. Add it to the table above and its darktable checks to `.github/workflows/mcp-processes.yml`.
+
+## Testing
+
+```
+python -m pytest mcp-processes
+python <app-templates>/tools/check_copies.py --app-folder-path .
+```
+
+The workflow also builds the zip and runs it on Windows with the real darktable. Photos of real people or places don't go into the repository: the tests make their own DNGs.

@@ -1,9 +1,9 @@
-"""End-to-end test with a real darktable-mcp. Usage: test_rules.py <darktable-mcp> <folder with JPG/PNG photos: a b c>"""
+"""End-to-end test with a real darktable-mcp. Usage: check_rules.py <darktable-mcp> <folder with JPG/PNG photos: a b c>"""
 import hashlib, json, os, shutil, sys, tempfile, time
 import xml.etree.ElementTree as ET
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(H, "..", "pkg", "app"), os.path.join(H, "..", "app"), H]
-import darktable, imaging, matcher, mkdng, server, sidecar
+sys.path[:0] = [os.path.join(H, ".."), os.path.join(H, "..", "..", "common"), H]
+import darktable, matcher, mkdng, server, sidecar
 from PIL import Image
 exe, src = sys.argv[1:3]
 T = tempfile.mkdtemp(prefix="match test é ")
@@ -35,10 +35,10 @@ data = os.path.join(T, "data")
 quick = matcher.Match.fit
 matcher.Match.fit = lambda self, rounds=1: quick(self, rounds)
 if len(sys.argv) < 4: matcher.Match.detail = lambda self: None
-app = server.App(exe, data, 1)
+app = server.App(exe, data, 1, F)
 L = app.ledger
 check("classify", [sidecar.classify(x, L)[0] for x in (A, B, C, D)] == ["none", "default", "manual", "none"], [sidecar.classify(x, L)[0] for x in (A, B, C, D)])
-r = app.start_folder(F)
+r = app.start_folder()
 check("scan", (r["ready_to_match"], r["need_permission_count"], r["dng_without_jpg_count"]) == (3, 1, 1))
 def step(fn, **k):
     o = server.call(app, fn, k)["content"]; return json.loads(o[0]["text"]), o
@@ -73,10 +73,10 @@ edit(D, [{"operation": "exposure", "params": {"exposure": 1}}])
 name = ET.parse(D + ".xmp").getroot().find(".//" + sidecar.RDF + "Description").get(sidecar.DT + "version_name")
 check("darktable keeps the edit's name", (name or "").startswith("AI Edits 20"), name)
 check("later manual edit detected", sidecar.classify(D, L)[0] == "manual")
-r = app.start_folder(F); check("rescan", (r["ready_to_match"], r["already_matched_by_this_tool"], r["need_permission_count"]) == (0, 2, 2))
-before = sha(C + ".xmp"); server.ask_person = lambda t: False; app.ask_permission()
+r = app.start_folder(); check("rescan", (r["ready_to_match"], r["already_matched_by_this_tool"], r["need_permission_count"]) == (0, 2, 2))
+before = sha(C + ".xmp"); server.ask_person = lambda *a: False; app.ask_permission()
 check("No means untouched", nxt()[0].get("finished") and sha(C + ".xmp") == before)
-app.start_folder(F); server.ask_person = lambda t: True; print(app.ask_permission()); nxt(); print(step("save_photo")[0])
+app.start_folder(); server.ask_person = lambda *a: True; print(app.ask_permission()); nxt(); print(step("save_photo")[0])
 check("Yes starts fresh", sidecar.classify(C, L)[0] == "tool" and sha(C + ".xmp") != before)
 check("backup kept", any(sha(os.path.join(data, "xmp-backups", f)) == before for f in os.listdir(os.path.join(data, "xmp-backups"))))
 nxt(); edit(D, [{"operation": "exposure", "params": {"exposure": .5}}]); s = sha(D + ".xmp"); step("save_photo")

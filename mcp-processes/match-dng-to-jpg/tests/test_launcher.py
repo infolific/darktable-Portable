@@ -1,0 +1,148 @@
+"""The launching script and the server's MCP side, run as a user or KoboldCpp would. No darktable needed."""
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+
+import pytest
+
+PROCESS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.environ.get("APP_SCRIPT") or os.path.join(PROCESS, "match_dng_to_jpg.py")
+sys.path[:0] = [PROCESS, os.path.join(os.path.dirname(PROCESS), "common")]
+import app_base  # noqa: E402
+import match_dng_to_jpg as launcher  # noqa: E402
+
+FILES = {"--darktable-mcp-file-path": "dark table/darktable-mcp.exe", "--koboldcpp-file-path": "kobold/koboldcpp.exe",
+         "--model-file-path": "models/Qwen3.8-27B-Q4_K_M.gguf", "--vision-model-file-path": "models/mmproj.gguf"}
+
+
+def run(*args):
+    return subprocess.run([sys.executable, SCRIPT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          encoding="utf-8", timeout=60)
+
+
+@pytest.fixture
+def options(tmp_path):
+    """Every needed option, with files that exist, and a working folder that doesn't yet."""
+    out = {"--working-folder-path": str(tmp_path / "data & settings é"), "--photo-folder-path": str(tmp_path / "my photos")}
+    (tmp_path / "my photos" / "sub").mkdir(parents=True)
+    for option, name in FILES.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"")
+        out[option] = str(path)
+    return out
+
+
+def flat(options, **more):
+    return [x for kv in dict(options, **more).items() for x in kv]
+
+
+def read(options, name):
+    with open(os.path.join(options["--working-folder-path"], name), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def rpc(options, *messages):
+    """Start the server as mcp.json says, send messages and return the results."""
+    entry = read(options, "mcp.json")["mcpServers"]["match-dng-to-jpg"]
+    text = "".join(json.dumps(dict(m, jsonrpc="2.0", id=i)) + "\n" for i, m in enumerate(messages))
+    r = subprocess.run([entry["command"], *entry["args"]], input=text, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    return [json.loads(line)["result"] for line in r.stdout.splitlines()]
+
+
+def test_paths_reach_the_server(options):
+    r = run(*flat(options, **{"--start-koboldcpp": "FALSE", "--include-subfolders": "TRUE"}))
+    assert r.returncode == 0, r.stderr
+    args = read(options, "mcp.json")["mcpServers"]["match-dng-to-jpg"]["args"]
+    for option in ("--working-folder-path", "--photo-folder-path", "--darktable-mcp-file-path"):
+        assert f"{option}={options[option]}" in args
+    assert "--include-subfolders=TRUE" in args and "--redo-matched=FALSE" in args
+    assert "--model-name=Qwen3.8-27B-Q4_K_M" in args
+    session = read(options, "agent-session.json")
+    assert session["workdir"] == options["--working-folder-path"]
+    assert tuple(session["tool_confirmation"]) == launcher.TOOL_NAMES
+
+
+@pytest.mark.parametrize("subfolders, ready", [("FALSE", 1), ("TRUE", 2)])
+def test_server_scans_the_folder_given(options, subfolders, ready):
+    for n, folder in ((1, "."), (2, "sub")):
+        for end in ("RAW-01.COVER.jpg", "RAW-02.ORIGINAL.dng"):
+            open(os.path.join(options["--photo-folder-path"], folder, f"PXL_{n}.{end}"), "wb").close()
+    run(*flat(options, **{"--start-koboldcpp": "FALSE", "--include-subfolders": subfolders}))
+    info, listed, scan = rpc(options, {"method": "initialize"}, {"method": "tools/list"},
+                             {"method": "tools/call", "params": {"name": "start_folder", "arguments": {}}})
+    assert info["serverInfo"] == {"name": "match-dng-to-jpg", "version": launcher.APP_VERSION}
+    assert tuple(t["name"] for t in listed["tools"]) == launcher.TOOL_NAMES
+    found = json.loads(scan["content"][0]["text"])
+    assert (found["folder"], found["ready_to_match"]) == (options["--photo-folder-path"], ready)
+    assert not [f for f in os.listdir(os.path.join(options["--working-folder-path"], "tmp"))]
+
+
+def test_agent_cannot_choose_another_folder(options, tmp_path):
+    run(*flat(options, **{"--start-koboldcpp": "FALSE"}))
+    r, = rpc(options, {"method": "tools/call", "params": {"name": "start_folder", "arguments": {"folder": str(tmp_path)}}})
+    assert r["isError"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for koboldcpp.exe is a shell script")
+def test_koboldcpp_is_started_with_the_paths(options):
+    exe = options["--koboldcpp-file-path"]
+    with open(exe, "w") as fh:
+        fh.write('#!/bin/sh\npwd > called.txt\nprintf "%s\\n" "$@" >> called.txt\nexit 3\n')
+    os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
+    r = run(*flat(options, **{"--context-size": "32768", "--port": "5050"}))
+    assert r.returncode == 1 and "exit code 3" in r.stderr
+    work = options["--working-folder-path"]
+    with open(os.path.join(work, "called.txt"), encoding="utf-8") as fh:
+        cwd, *argv = fh.read().splitlines()
+    assert os.path.realpath(cwd) == os.path.realpath(work)
+    given = dict(zip(argv, argv[1:]))
+    assert given["--model"] == options["--model-file-path"] and given["--mmproj"] == options["--vision-model-file-path"]
+    assert given["--contextsize"] == "32768" and given["--port"] == "5050" and given["--host"] == "127.0.0.1"
+    assert given["--mcpfile"] == os.path.join(work, "mcp.json")
+
+
+@pytest.mark.parametrize("option", ["--photo-folder-path", *FILES])
+def test_needed_paths(options, option):
+    r = run(*flat({k: v for k, v in options.items() if k != option}))
+    assert r.returncode == 2 and option in r.stderr
+    r = run(*flat(options, **{option: options[option] + "-gone"}))
+    assert r.returncode == 1 and option in r.stderr
+    assert not os.path.exists(options["--working-folder-path"])
+
+
+@pytest.mark.parametrize("args", [("D:\\Photos",), ("--redo-matched",), ("--port", "0"), ("--port", "1", "--port", "2"),
+                                  ("--photo-folder", "x"), ("--redo-matched", "maybe")])
+def test_mistakes(options, args):
+    assert run(*flat(options), *args).returncode == 2
+
+
+@pytest.mark.parametrize("option", ["--photo-folder-path", "--working-folder-path"])
+def test_backslash_before_the_closing_quote(options, option):
+    r = run(*flat(options, **{option: 'D:\\Photos" --port 5002'}))
+    assert r.returncode == 2 and "leave out the backslash" in r.stderr
+
+
+def test_command_line_rules():
+    with open(SCRIPT, encoding="utf-8") as fh:
+        source = fh.read()
+    assert re.findall(r'add_argument\("(--[\w-]+)"', source)[0] == "--working-folder-path"
+    assert app_base.unwritten_choices(SCRIPT) == []
+    assert launcher.version_problems(launcher.APP_VERSION, launcher.APP_UPDATED, launcher.APP_PAGE_URL) == []
+    r = run("--help")
+    assert r.returncode == 0 and r.stdout.rstrip().endswith(launcher.brand_line())
+
+
+def test_no_path_is_built_in():
+    for folder, dirs, files in os.walk(os.path.dirname(PROCESS)):
+        dirs[:] = [d for d in dirs if d not in ("tests", "python", "__pycache__")]
+        for name in files:
+            if name.endswith((".py", ".cmd")):
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    found = re.findall(r'[A-Z]:\\(?!Photos\b|\\Photos\b)[^"\s]+', fh.read())
+                assert not found, (name, found)

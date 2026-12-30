@@ -5,6 +5,10 @@ import numpy as np
 
 import imaging
 
+# The only darktable modules this process will ever set (darktable.info's standard workflow).
+ALLOWED = {"exposure", "channelmixerrgb", "temperature", "agx", "toneequal", "colorbalancergb", "crop",
+           "ashift", "demosaic", "contrastntexture", "atrous", "lens", "denoiseprofile"}
+
 # name: (module, field, start, step, low, high). start None = take darktable's own default for the photo.
 P = {
     "exposure": ("exposure", "exposure", None, 0.25, -4, 6),

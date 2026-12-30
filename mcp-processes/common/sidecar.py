@@ -7,6 +7,8 @@ import shutil
 import time
 import xml.etree.ElementTree as ET
 
+from app_base import read_json, write_json
+
 DT = "{http://darktable.sf.net/}"
 RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 # darktable data that isn't an edit: never replaced
@@ -63,14 +65,12 @@ class Ledger:
 
     def __init__(self, path):
         self.path = path
-        self.data = {}
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                self.data = json.load(f)
+        # a damaged file is kept aside, and its edits then count as manual ones; one that can't be opened stops the run
+        self.data = read_json(path, {})
 
     def add(self, sig, dng, score):
         self.data[self._key(sig, dng)] = dict(file=os.path.basename(dng), saved=time.strftime("%Y-%m-%d %H:%M:%S"), difference=score)
-        write_atomic(self.path, json.dumps(self.data, indent=1).encode("utf-8"))
+        write_json(self.path, self.data)
 
     def has(self, sig, dng):
         return self._key(sig, dng) in self.data

@@ -7,13 +7,8 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from PIL import Image
-
-import imaging
-
-# The only darktable modules this tool will ever set (darktable.info's standard workflow).
-ALLOWED = {"exposure", "channelmixerrgb", "temperature", "agx", "toneequal", "colorbalancergb", "crop",
-           "ashift", "demosaic", "contrastntexture", "atrous", "lens", "denoiseprofile"}
 
 
 class DarktableError(RuntimeError):
@@ -40,7 +35,7 @@ class Server:
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                    "clientInfo": {"name": "match-dng", "version": "1"}})
+                                    "clientInfo": {"name": "darktable-mcp-process", "version": "1"}})
 
     def request(self, method, params):
         with self.lock:
@@ -88,9 +83,11 @@ class Server:
 
 
 class Photo:
-    """One DNG open in every worker, always rendered as defaults + a complete stack."""
+    """One photo open in every worker, always rendered as defaults + a complete stack. allowed names the only darktable
+    modules a stack may set."""
 
-    def __init__(self, servers, path):
+    def __init__(self, servers, path, allowed):
+        self.allowed = allowed
         self.servers = servers
         with ThreadPoolExecutor(len(servers)) as ex:
             opened = list(ex.map(lambda s: s.open(path), servers))
@@ -101,11 +98,11 @@ class Photo:
 
     def render(self, stack, size, worker=0):
         for e in stack:
-            if e["operation"] not in ALLOWED:
+            if e["operation"] not in self.allowed:
                 raise DarktableError(f"module {e['operation']} isn't on the allowed list")
         png = self.servers[worker].tool("render", input={"imgid": self.ids[worker]}, width=size, height=size,
                                         history_end=self.n, stack=stack)
-        return imaging.arr(Image.open(io.BytesIO(png)).convert("RGB"))
+        return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"), dtype=np.float32) / 255.0
 
     def render_many(self, stacks, size):
         k = len(self.servers)

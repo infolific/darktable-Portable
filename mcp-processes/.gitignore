@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+python/
+# what a process writes when no --working-folder-path is given
+tmp/
+xmp-backups/
+mcp.json
+agent-session.json
+edited-by-this-tool*.json
+log.txt
+*.log
