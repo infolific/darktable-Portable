@@ -149,6 +149,20 @@ def test_a_card_that_fails_is_given_up(app, saves, how, monkeypatch):
     assert [m.copies.large for m in app.matches] == [app.large]      # matched on the CPU instead
 
 
+def test_the_report_tells_the_card_and_the_estimate_learns(app, saves, monkeypatch):
+    lines = lambda: [x["Graphics card"] for x in app.report_file.read()]
+    app.run()
+    assert lines() == ["a card"] and app.estimate.card and len(app.estimate.pace) == 1
+    app.scan()
+    app.queue *= 2
+    monkeypatch.setattr(Server, "broken", True)
+    app.run_time = "2099-01-01 00:00:00"
+    app.scan = lambda: None
+    app.run()
+    assert lines() == ["a card", "Not usable"]
+    assert not app.estimate.card and len(app.estimate.pace) == 1      # not the photo that was made twice
+
+
 def test_an_edit_that_looks_different_on_the_cpu_is_matched_again(app, saves):
     not_the_same = sys.modules["editor"].NotTheSame("the saved edit didn't look the same")
     saves.problems = [not_the_same]

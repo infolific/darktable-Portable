@@ -131,26 +131,37 @@ def clean_up(plan, backups):
 
 
 class CleanUp:
-    """The photos in a folder that this process made several versions of, and what to do with each."""
+    """The photos in a folder that this process made several versions of, and what to do with each. files is the text of a
+    list of DNGs, which are then the only photos, whatever the other choices of photos say."""
 
-    def __init__(self, folder, ledger, recursive=False, start="", end="", limit=0):
+    def __init__(self, folder, ledger, recursive=False, start="", end="", limit=0, files=""):
         self.folder, self.ledger = folder, ledger
         self.plans = {READY: [], WAITING: [], STUCK: [], DONE: []}
-        for root, dirs, files in os.walk(folder):
+        self.missing, self.others = [], []      # in the list, but not there, or without versions
+        if files:
+            dngs, self.missing = selection.listed(files, folder)
+            self.others = [dng for dng in dngs if not ledger.compared(dng)]
+            start, end, limit = "", "", 0
+        else:
+            dngs = self._in_folder(recursive)
+        for dng in dngs:
+            if not ledger.compared(dng):
+                continue
+            day = selection.capture_time(dng)[:10] if start or end else ""
+            if (start and day < start) or (end and (not day or day > end)):
+                continue
+            plan = Plan(dng, ledger)
+            self.plans[plan.state].append(plan)
+        ready = self.plans[READY]
+        self.plans[READY], self.later = (ready[:limit], ready[limit:]) if limit else (ready, [])
+
+    def _in_folder(self, recursive):
+        """The DNGs in the folder, in the order of their names."""
+        for root, dirs, files in os.walk(self.folder):
             dirs.sort()
             if not recursive:
                 dirs[:] = []
-            for name in sorted(files):
-                dng = os.path.join(root, name)
-                if not name.lower().endswith(".dng") or not ledger.compared(dng):
-                    continue
-                day = selection.capture_time(dng)[:10] if start or end else ""
-                if (start and day < start) or (end and (not day or day > end)):
-                    continue
-                plan = Plan(dng, ledger)
-                self.plans[plan.state].append(plan)
-        ready = self.plans[READY]
-        self.plans[READY], self.later = (ready[:limit], ready[limit:]) if limit else (ready, [])
+            yield from (os.path.join(root, name) for name in sorted(files) if name.lower().endswith(selection.DNG))
 
     def listing(self):
         """The plans as text, for the preview."""
@@ -161,11 +172,15 @@ class CleanUp:
                 lines += [f"{heading}: {len(plans)}"] + [f"  {self.name(p)}  ({p.why})" for p in plans] + [""]
         if self.plans[DONE]:
             lines += [f"Only one version left, nothing to do: {len(self.plans[DONE])}", ""]
+        for heading, dngs in (("In the list, but there is no such DNG file", self.missing),
+                              ("In the list, but --compare-looks made no versions of it", self.others)):
+            if dngs:
+                lines += [f"{heading}: {len(dngs)}"] + ["  " + selection.shown(dng, self.folder) for dng in dngs] + [""]
         return "\n".join(lines).rstrip()
 
     def name(self, plan):
-        """A photo's path as people see it: from the photo folder."""
-        return os.path.relpath(plan.dng, self.folder)
+        """A photo's path as people see it."""
+        return selection.shown(plan.dng, self.folder)
 
     def run(self, backups, tell):
         """Clean up every photo that is ready, with a line to tell for each. Returns how many failed."""

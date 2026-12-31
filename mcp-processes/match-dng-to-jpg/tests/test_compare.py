@@ -355,3 +355,16 @@ def test_edits_recorded_by_earlier_versions_are_still_known(photo):
     ledger = sidecar.Ledger(os.path.join(photo.work, "other.json"))
     ledger.data[sidecar._fingerprint(root, lambda core: core) + ":old.dng"] = {"file": "old.dng"}
     assert sidecar.classify(dng, ledger)[0] == "tool" and not ledger.compared(dng)
+
+
+def test_clean_up_of_a_list(photo):
+    for name in ("p.1", "q"):
+        write(photo(name), 1, xmp("keep Bright", 1))
+    open(os.path.join(photo.folder, "r.dng"), "wb").close()
+    text = "q.dng, r.dng, gone.dng"
+    r = run(photo, "--clean-up-looks", "TRUE", "--dng-file-paths", text, "--start-date", "2030-01-01")
+    assert r.returncode == 0 and "Will be cleaned up: 1\n  q.dng" in r.stdout and "no such DNG file: 1\n  gone.dng" in r.stdout
+    assert "made no versions of it: 1\n  r.dng" in r.stdout
+    r = run(photo, "--clean-up-looks", "TRUE", "--preview", "FALSE", "--dng-file-paths", text)
+    assert r.returncode == 1 and "Cleaned up 1, failed 0, left alone 1." in r.stdout and "gone.dng" in r.stdout
+    assert [f for f in files(photo) if f.startswith("q")] == ["q.dng.xmp"] and len(files(photo)) == 4

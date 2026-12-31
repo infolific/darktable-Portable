@@ -36,15 +36,17 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 import compare  # noqa: E402
+import estimate  # noqa: E402
 import selection  # noqa: E402
 import sidecar  # noqa: E402
 from app_base import (ArgumentParser, DataFileLocked, EXIT_FAILED, EXIT_OK, fail, note, number, say,  # noqa: E402
                       setup_working_folder, tolerant_output, warn, yes_no)
 from launch import checked_paths, python_for  # noqa: E402
+from report import Report  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "2.1.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "2.2.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-31"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -121,6 +123,11 @@ def make_parser() -> ArgumentParser:
                              "<name>.dng.xmp")
     parser.add_argument("--darktable-mcp-file-path", metavar="FILE",
                         help="needed to edit: darktable-mcp.exe, in the App\\darktable\\bin folder of darktable Portable")
+    parser.add_argument("--dng-file-paths", metavar="FILES", type=selection.dng_list,
+                        help="match only these DNGs, with commas between them: \"PXL_1.dng, PXL_2.dng\". Each is a name in the photo "
+                             "folder or a full path; when all are full paths, --photo-folder-path isn't needed. The list overrides "
+                             "every other choice of photos: the dates, --maximum-photos, --include-subfolders, and leaving out "
+                             "photos matched before (blank: the photos in the photo folder)")
     parser.add_argument("--include-subfolders", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also match the photos in the photo folder's subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
@@ -174,7 +181,7 @@ def chosen_looks(args) -> list:
 def editor_command(paths: dict, folder: str, args) -> list:
     """The command that starts editor.py. --name=VALUE, so a value can start with a hyphen."""
     options = {"--working-folder-path": folder, "--darktable-mcp-file-path": paths["--darktable-mcp-file-path"],
-               "--photo-folder-path": paths["--photo-folder-path"],
+               "--photo-folder-path": paths.get("--photo-folder-path", ""), "--dng-file-paths": args.dng_file_paths,
                "--include-subfolders": "TRUE" if args.include_subfolders else "FALSE",
                "--redo-matched": "TRUE" if args.redo_matched else "FALSE",
                "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
@@ -191,6 +198,26 @@ NEEDED = {"--working-folder-path": "new folder", "--photo-folder-path": "folder"
 NEEDED_TO_EDIT = {"--darktable-mcp-file-path": "file"}
 
 
+def needs_photo_folder(args) -> bool:
+    """Whether the photos can't be found without --photo-folder-path: not when a list has all their full paths."""
+    return not args.dng_file_paths or not all(os.path.isabs(entry) for entry in selection.split_list(args.dng_file_paths))
+
+
+def needed_paths(args, *more) -> dict:
+    """The options that this run can't do without, for checked_paths."""
+    needed = {option: kind for group in (NEEDED, *more) for option, kind in group.items()}
+    if not needs_photo_folder(args):
+        del needed["--photo-folder-path"]
+    return needed
+
+
+def overridden(args) -> list:
+    """The options given that the list of DNGs overrides."""
+    given = {"--start-date": args.start_date, "--end-date": args.end_date, "--maximum-photos": args.maximum_photos,
+             "--include-subfolders": args.include_subfolders is True}
+    return [option for option, value in given.items() if value] if args.dng_file_paths else []
+
+
 def read_ledger(paths: dict) -> sidecar.Ledger:
     """The record of the edits this process made."""
     try:
@@ -202,13 +229,30 @@ def read_ledger(paths: dict) -> sidecar.Ledger:
 def select(paths: dict, args) -> selection.Selection:
     """The photos this run is about. Reads the photo folder and the record of earlier edits, and changes nothing."""
     ledger = read_ledger(paths)
-    return selection.Selection(paths["--photo-folder-path"], ledger, bool(args.include_subfolders), bool(args.redo_matched),
-                               args.start_date, args.end_date, args.maximum_photos or 0, bool(args.replace_existing_edits))
+    return selection.Selection(paths.get("--photo-folder-path", ""), ledger, bool(args.include_subfolders), bool(args.redo_matched),
+                               args.start_date, args.end_date, args.maximum_photos or 0, bool(args.replace_existing_edits),
+                               args.dng_file_paths)
+
+
+def tell_time(paths: dict, args, chosen: selection.Selection):
+    """Print how long matching the selection will take."""
+    asked = [] if chosen.replace else [dng for dng, *_ in chosen.permission]
+    photos = [dng for dng, *_ in chosen.ready + chosen.permission]
+    if not photos:
+        return
+    report = Report(estimate.report_path(paths["--working-folder-path"], APP_NAME), (), (estimate.RUN, estimate.FOLDER, estimate.PHOTO), warn)
+    past = estimate.history(report.read())
+    versions = len(compare.parse(args.compare_looks)) if args.compare_looks else 0
+    guess = estimate.Estimate(past, photos, versions, estimate.expects_card(past, args.use_gpu is not False))
+    say("\n" + guess.text())
+    if asked:
+        say(f"That includes {estimate.duration(guess.seconds(asked))} for {estimate.count(len(asked))} edited only if you say Yes")
 
 
 def show_preview(paths: dict, args, chosen: selection.Selection):
     """Print the selection, and what an editing run would still stop at."""
     say(chosen.listing())
+    tell_time(paths, args, chosen)
     note("")
     if not os.path.isdir(paths["--working-folder-path"]):
         warn(f"there is no folder at {paths['--working-folder-path']} yet, so earlier matches by this process can't be told "
@@ -240,8 +284,8 @@ def clean_up(paths: dict, args, preview: bool):
     if not os.path.isdir(paths["--working-folder-path"]):
         fail(f"there is no folder at {paths['--working-folder-path']} (--working-folder-path). Use the one the versions were made "
              "with: its record tells which versions are this process's own")
-    chosen = compare.CleanUp(paths["--photo-folder-path"], read_ledger(paths), bool(args.include_subfolders), args.start_date,
-                             args.end_date, args.maximum_photos or 0)
+    chosen = compare.CleanUp(paths.get("--photo-folder-path", ""), read_ledger(paths), bool(args.include_subfolders), args.start_date,
+                             args.end_date, args.maximum_photos or 0, args.dng_file_paths)
     if preview:
         say(chosen.listing())
         note("\nThis was a preview: nothing was changed. To clean up, close darktable and run it again with --preview FALSE.")
@@ -254,16 +298,18 @@ def clean_up(paths: dict, args, preview: bool):
             say(text)
             log.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "clean up: " + text + "\n")
         failed = chosen.run(os.path.join(paths["--working-folder-path"], "xmp-backups"), tell)
-    alone = len(chosen.plans[compare.WAITING]) + len(chosen.plans[compare.STUCK])
+    for dng in chosen.missing:
+        say(f"{selection.shown(dng, chosen.folder)}: in the list, but there is no such DNG file")
+    alone = len(chosen.plans[compare.WAITING]) + len(chosen.plans[compare.STUCK]) + len(chosen.others)
     say(f"Cleaned up {ready - failed}, failed {failed}, left alone {alone}.")
     if alone:
         note("To see why photos were left alone, run it with --preview TRUE.")
-    sys.exit(EXIT_FAILED if failed else EXIT_OK)
+    sys.exit(EXIT_FAILED if failed or chosen.missing else EXIT_OK)
 
 
 def check_together(parser, args):
     """Options that contradict each other are a mistake."""
-    if args.start_date and args.end_date and args.start_date > args.end_date:
+    if not args.dng_file_paths and args.start_date and args.end_date and args.start_date > args.end_date:
         parser.error(f"--start-date {args.start_date} is after --end-date {args.end_date}")
     if args.compare_looks and chosen_looks(args):
         parser.error("use either --compare-looks, or --light, --color and --detail")
@@ -282,14 +328,18 @@ def main():
     args = parser.parse_args()
     check_together(parser, args)
     preview = args.preview is not False
-    needed = dict(NEEDED, **({} if preview or args.clean_up_looks is True else NEEDED_TO_EDIT))
-    paths = checked_paths(parser, args, needed)
+    paths = checked_paths(parser, args, needed_paths(args, {} if preview or args.clean_up_looks is True else NEEDED_TO_EDIT))
+    if overridden(args):
+        note(f"Not used, because --dng-file-paths chooses the photos: {', '.join(overridden(args))}")
     if args.clean_up_looks is True:
         clean_up(paths, args, preview)
     chosen = select(paths, args)
-    note(f"Photos:         {paths['--photo-folder-path']}")
+    if args.dng_file_paths:
+        note("Photos:         only those in --dng-file-paths")
+    if "--photo-folder-path" in paths:
+        note(f"{'Photo folder:  ' if args.dng_file_paths else 'Photos:        '} {paths['--photo-folder-path']}")
     note(f"Working folder: {paths['--working-folder-path']}")
-    if args.start_date or args.end_date:
+    if (args.start_date or args.end_date) and not args.dng_file_paths:
         note(f"Taken:          {args.start_date or 'any day'} to {args.end_date or 'any day'}")
     if chosen_looks(args):
         note(f"Look:           {', '.join(chosen_looks(args))}")
@@ -302,14 +352,19 @@ def main():
     edited = "Edits to replace" if chosen.replace else "Needing your permission"
     note(f"To edit: {len(chosen.ready)}. {edited}: {len(chosen.permission)}. "
          f"Matched before: {len(chosen.matched)}.")
+    # photos that were asked for by name and can't be matched are worth a word, and count as failed
+    unusable = chosen.unusable() if args.dng_file_paths else []
+    for why, names in unusable:
+        say("\n  ".join([f"{why}: {len(names)}"] + names))
     if not chosen.ready and not chosen.permission:
         note("There is nothing to edit. Run it with --preview TRUE to see why.")
-        sys.exit(EXIT_OK)
+        sys.exit(EXIT_FAILED if unusable else EXIT_OK)
     try:
         folder = setup_working_folder(paths["--working-folder-path"])
     except OSError as exc:
         parser.error(f"cannot use {args.working_folder_path} as the working folder ({exc})")
-    sys.exit(subprocess.call(editor_command(paths, folder, args), cwd=folder))
+    code = subprocess.call(editor_command(paths, folder, args), cwd=folder)
+    sys.exit(code or (EXIT_FAILED if unusable else EXIT_OK))
 
 
 if __name__ == "__main__":

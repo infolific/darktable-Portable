@@ -15,6 +15,7 @@ sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 import compare  # noqa: E402
 import copies  # noqa: E402
 import darktable  # noqa: E402
+import estimate  # noqa: E402
 import imaging  # noqa: E402
 import looks  # noqa: E402
 import matcher  # noqa: E402
@@ -22,6 +23,7 @@ import selection  # noqa: E402
 import sidecar  # noqa: E402
 from app_base import (ArgumentParser, EXIT_FAILED, EXIT_OK, note, number, say, setup_working_folder,  # noqa: E402
                       tolerant_output, yes_no)
+from estimate import CARD, FOLDER, LOOK, PHOTO, RESOLUTION, RESULT, RUN, SAVED, SECONDS  # noqa: E402
 from launch import checked_paths  # noqa: E402
 from permission import ask_person  # noqa: E402
 from report import Report  # noqa: E402
@@ -34,18 +36,17 @@ CORES = os.cpu_count() or 1
 WORKERS = min(8, CORES)     # small renders made at the same time. Each darktable needs about 0.15 GB of memory
 
 
-# the report's columns
-RUN, PHOTO, FOLDER, TAKEN, RESULT = "Run", "Photo", "Folder", "Taken", "Result"
-CHECK, LIGHTEN, DARKEN = "Check this one", "Areas to lighten", "Areas to darken"
+# the report's columns, with those in estimate.py
+TAKEN, CHECK, LIGHTEN, DARKEN = "Taken", "Check this one", "Areas to lighten", "Areas to darken"
 BEFORE, FINAL = "Difference before", "Difference, final"
 WORST, BRIGHTNESS, SHADOWS, MIDTONES, HIGHLIGHTS = ("Difference, worst 5%", "Brightness", "Shadows brightness", "Midtones brightness",
                                                     "Highlights brightness")
 GREEN_RED, BLUE_YELLOW, COLORFUL = "Green to red", "Blue to yellow", "Colorfulness"
 FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE = "Framing", "Fine sharpness %", "ISO", "Exposure set", "Denoise set"
-MASKED, LOOK, SECONDS = "Masked areas", "Look", "Seconds"
-NAME, NOTE = "Edit name", "Note"
+MASKED, NAME, NOTE = "Masked areas", "Edit name", "Note"
 COLUMNS = (RUN, PHOTO, FOLDER, TAKEN, RESULT, CHECK, LIGHTEN, DARKEN, BEFORE, FINAL, WORST, BRIGHTNESS, SHADOWS, MIDTONES, HIGHLIGHTS,
-           GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, LOOK, SECONDS, NAME, NOTE)
+           GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, LOOK, RESOLUTION, CARD, SECONDS,
+           NAME, NOTE)
 ACCEPTABLE = 5       # an average difference above this is worth a look
 SAME = 0.5           # up to this average difference, two renders are the same picture
 SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
@@ -55,9 +56,11 @@ class App:
     def __init__(self, exe, data, workers, folder, look=(), gpu=False, compare_looks=(), **choices):
         """workers is how many small renders are made at the same time. look holds the names of the looks to add to every match.
         compare_looks holds lists of such names: each photo then also gets a version with each. gpu says whether to use the graphics card for the large renders. choices are Selection's: recursive, redo, start, end,
-        limit and replace."""
+        limit, replace and files."""
         self.look, self.compare_looks = list(look), [list(names) for names in compare_looks]
         self.gpu, self.gpu_tested = gpu, False
+        self.card = ""          # the graphics card's name, once darktable uses it
+        self.no_card = estimate.NOT_USABLE if gpu else estimate.NOT_USED      # what the report says without one
         self.folder, self.choices = folder, choices
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
@@ -72,6 +75,8 @@ class App:
         self.large, self.small = [], []
         self.queue, self.blocked, self.allowed = [], [], {}
         self.started = None     # when the work on the current photo began
+        self.getting_ready = 0  # seconds of it that went into starting darktable and testing the graphics card
+        self.estimate = None    # how long the photos of this run take
         self.saved = self.skipped = self.failed = 0
 
     def log(self, s):
@@ -101,7 +106,7 @@ class App:
             note("Preparing the graphics card. This takes a minute or two, the first time only.")
         with open(os.path.join(self.data, "darktable-gpu.log"), "wb") as log:
             server = darktable.Server(self.exe, os.path.join(folder, "gpu"), log, gpu=kept)
-        self.gpu = bool(server.gpu_name)
+        self.gpu, self.card = bool(server.gpu_name), server.gpu_name
         text = f"Large renders use {server.gpu_name}." if self.gpu else "darktable found no graphics card it can use, so the CPU does everything."
         self.log(text)
         note(text)
@@ -141,22 +146,24 @@ class App:
         self.queue = [(dng, jpg) for dng, jpg, _ in sel.ready]
         self.blocked, self.allowed = list(sel.permission), {}
         self.run_time = time.strftime("%Y-%m-%d %H:%M:%S")
-        self.report_file = Report(os.path.join(self.data, f"{APP_NAME} report.csv"), COLUMNS, (RUN, FOLDER, PHOTO), self.log)
+        self.report_file = Report(estimate.report_path(self.data, APP_NAME), COLUMNS, (RUN, FOLDER, PHOTO), self.log)
         if sel.replace:
             self.allow_blocked()
 
     def looks_text(self):
         """The looks of a saved photo, for the report."""
         if self.compare_looks:
-            return "Versions: " + ", ".join([compare.PLAIN] + [compare.title(names) for names in self.compare_looks])
+            return estimate.VERSIONS + ", ".join([compare.PLAIN] + [compare.title(names) for names in self.compare_looks])
         return ", ".join(self.look)
 
     def note_result(self, dng, result, m=None, note="", name=""):
         """Add what happened to a photo to the report."""
         seconds = "" if self.started is None else round(time.monotonic() - self.started)
+        if m and result != "Failed" and self.estimate and self.estimate.card == self.gpu:     # else the card was given up halfway
+            self.estimate.took(dng, seconds - self.getting_ready)
         taken, iso = selection.exif(dng)
         cells = {RUN: self.run_time, PHOTO: os.path.basename(dng), FOLDER: os.path.dirname(dng), TAKEN: taken, ISO: iso, RESULT: result, NOTE: note,
-                 NAME: name, SECONDS: seconds}
+                 NAME: name, SECONDS: seconds, RESOLUTION: estimate.resolution_text(dng), CARD: self.card if self.gpu else self.no_card}
         if m:
             why = []
             if m.score["average"] > ACCEPTABLE:
@@ -173,12 +180,12 @@ class App:
                           HIGHLIGHTS: zone("highlights"), GREEN_RED: m.score["green_red"], BLUE_YELLOW: m.score["blue_yellow"],
                           COLORFUL: round(colorful, 1), FRAMING: round(m.similarity, 2), SHARPNESS: m.sharpness or "",
                           EXPOSURE: round(m.values["exposure"], 2), DENOISE: round(m.values["denoise"], 2),
-                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers), LOOK: self.looks_text() if result == "Saved" else ""})
+                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers), LOOK: self.looks_text() if result == SAVED else ""})
         self.report_file.add(**cells)
 
     def ask_permission(self):
         """Ask the person whether the edits of the blocked photos may be replaced. Returns what came of it, as a sentence."""
-        shown = "\n".join("  " + os.path.relpath(b[0], self.folder) for b in self.blocked[:12])
+        shown = "\n".join("  " + selection.shown(b[0], self.folder) for b in self.blocked[:12])
         more = f"\n  and {len(self.blocked) - 12} more" if len(self.blocked) > 12 else ""
         ok = ask_person(f"These {len(self.blocked)} photos have darktable edits that weren't confirmed as made by this tool:\n\n{shown}{more}"
                         "\n\nReplace those edits with a fresh match to the JPG? The old XMP files are backed up first.\n\n"
@@ -219,11 +226,18 @@ class App:
     # ---- matching and saving
     def match(self, dng, jpg):
         """The finished match, its copies still open."""
-        c = copies.Copies(*self.get_servers(), dng, tempfile.mkdtemp(prefix="photo-", dir=self.temp), matcher.ALLOWED, self.writer, self.log)
+        t = time.monotonic()
+        servers = self.get_servers()
+        self.getting_ready += time.monotonic() - t
+        c = copies.Copies(*servers, dng, tempfile.mkdtemp(prefix="photo-", dir=self.temp), matcher.ALLOWED, self.writer, self.log)
         try:
             m = matcher.Match(c, imaging.load_jpg(jpg))
-            if self.gpu and not self.gpu_tested and not self.test_gpu(m):
-                raise darktable.DarktableError("it doesn't give the same picture as the CPU")
+            if self.gpu and not self.gpu_tested:
+                t = time.monotonic()
+                same = self.test_gpu(m)
+                self.getting_ready += time.monotonic() - t
+                if not same:
+                    raise darktable.DarktableError("it doesn't give the same picture as the CPU")
             m.run()
         except BaseException:
             c.close()
@@ -266,6 +280,7 @@ class App:
     def edit(self, dng, jpg):
         """Match a photo and save it. Returns what happened, as text."""
         self.started = m = None
+        self.getting_ready = 0
         try:
             self.check_permitted(dng, "since the folder was scanned")
             self.started = time.monotonic()
@@ -293,11 +308,24 @@ class App:
             if m:
                 m.copies.close()
         self.saved += 1
-        self.note_result(dng, "Saved", m, name=name)
+        self.note_result(dng, SAVED, m, name=name)
         weak = "  <- check this one" if m.score["average"] > ACCEPTABLE else ""
         more = f" and {len(self.compare_looks)} more versions" if self.compare_looks else ""
         return (f"saved {os.path.basename(sidecar.path_for(dng))}{more}, difference {m.score_before['average']} -> "
                 f"{m.score['average']}{weak}")
+
+    def new_estimate(self, photos, card=None):
+        """Estimate how long these photos take, from the report as it is now. card says whether the graphics card is used,
+        None before that is known."""
+        past = estimate.history(self.report_file.read())
+        self.estimate = estimate.Estimate(past, photos, len(self.compare_looks), estimate.expects_card(past, self.gpu) if card is None else card)
+
+    def tell_time_left(self, number, photos):
+        """Say how long the photos that are left take, before the one with this number."""
+        if self.estimate.card != self.gpu:      # it turned out otherwise, or the card was given up
+            self.new_estimate(photos, self.gpu)
+        left = self.estimate.seconds(photos)
+        note(f"Photo {number} of {len(self.queue)}, {estimate.duration(left)} left, done {estimate.finish(left)}")
 
     def run(self):
         """Match and save every photo in the selection, saying how each went. Returns the exit code: 1 when a photo failed."""
@@ -305,8 +333,14 @@ class App:
         if self.blocked:
             note(f"{len(self.blocked)} photos have edits made by someone or something else. Answer the Yes/No window (no answer means No).")
             note(self.ask_permission())
+        photos = [dng for dng, _ in self.queue]
+        self.new_estimate(photos)
+        if photos:
+            note(f"{self.estimate.text()}, done {estimate.finish(self.estimate.seconds())}")
         for i, (dng, jpg) in enumerate(self.queue, 1):
-            say(f"{i} of {len(self.queue)}  {os.path.relpath(dng, self.folder)}: {self.edit(dng, jpg)}")
+            if i > 1:
+                self.tell_time_left(i, photos[i - 1:])
+            say(f"{i} of {len(self.queue)}  {selection.shown(dng, self.folder)}: {self.edit(dng, jpg)}")
         say(f"Saved {self.saved}, skipped or failed {self.skipped + self.failed}.")
         if self.report_file.saved_to:
             note(f"Report: {self.report_file.saved_to}")
@@ -435,6 +469,7 @@ def make_parser():
     parser.add_argument("--working-folder-path", metavar="FOLDER", help="settings, backups, logs and temporary files")
     parser.add_argument("--darktable-mcp-file-path", metavar="FILE", help="darktable-mcp.exe")
     parser.add_argument("--photo-folder-path", metavar="FOLDER", help="the folder with the DNGs and JPGs")
+    parser.add_argument("--dng-file-paths", metavar="FILES", type=selection.dng_list, help="only these DNGs, with commas between them")
     parser.add_argument("--include-subfolders", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also match the photos in its subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
@@ -458,13 +493,12 @@ def main():
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
-    paths = checked_paths(parser, args, {"--working-folder-path": "folder", "--darktable-mcp-file-path": "file",
-                                         "--photo-folder-path": "folder"})
+    paths = checked_paths(parser, args, launcher.needed_paths(args, launcher.NEEDED_TO_EDIT))
     app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), WORKERS,
-              paths["--photo-folder-path"], launcher.chosen_looks(args),
+              paths.get("--photo-folder-path", ""), launcher.chosen_looks(args),
               gpu=args.use_gpu is not False, compare_looks=compare.parse(args.compare_looks) if args.compare_looks else (),
               recursive=args.include_subfolders, redo=args.redo_matched, start=args.start_date, end=args.end_date,
-              limit=args.maximum_photos or 0, replace=args.replace_existing_edits)
+              limit=args.maximum_photos or 0, replace=args.replace_existing_edits, files=args.dng_file_paths)
     try:
         sys.exit(app.run())
     finally:

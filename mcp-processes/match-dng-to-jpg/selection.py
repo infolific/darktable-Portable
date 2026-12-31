@@ -10,12 +10,26 @@ import struct
 
 import sidecar
 
-JPG = (".jpg", ".jpeg")
+JPG, DNG = (".jpg", ".jpeg"), (".dng",)
 
 
 def key(name):
     """PXL_1.RAW-01.COVER.jpg and PXL_1.RAW-02.ORIGINAL.dng share the part before the first dot."""
     return name.split(".")[0].lower()
+
+
+def by_key(names, endings):
+    """{key: the names with one of these endings}, in the order of the names."""
+    found = {}
+    for name in names:
+        if name.lower().endswith(endings):
+            found.setdefault(key(name), []).append(name)
+    return found
+
+
+def covers(jpgs):
+    """The JPGs of one photo that can be its match: those the phone calls the cover, if any."""
+    return [j for j in jpgs if ".cover." in j.lower()] or jpgs if len(jpgs) > 1 else jpgs
 
 
 def find_pairs(folder, recursive):
@@ -25,18 +39,9 @@ def find_pairs(folder, recursive):
         dirs.sort()
         if not recursive:
             dirs[:] = []
-        jpgs = {}
-        for f in files:
-            if f.lower().endswith(JPG):
-                jpgs.setdefault(key(f), []).append(f)
-        dngs = {}
-        for f in sorted(files):
-            if f.lower().endswith(".dng"):
-                dngs.setdefault(key(f), []).append(f)
-        for k, ds in dngs.items():
-            js = jpgs.get(k, [])
-            if len(js) > 1:
-                js = [j for j in js if ".cover." in j.lower()] or js
+        jpgs = by_key(files, JPG)
+        for k, ds in by_key(sorted(files), DNG).items():
+            js = covers(jpgs.get(k, []))
             if len(ds) > 1:
                 ds = [d for d in ds if ".original." in d.lower()] or ds
             if not js:
@@ -46,6 +51,59 @@ def find_pairs(folder, recursive):
             else:
                 pairs.append((os.path.join(root, ds[0]), os.path.join(root, js[0])))
     return pairs, alone, unclear
+
+
+def pair_files(files):
+    """find_pairs for these DNGs alone. Naming one tells it apart from other DNGs with the same name."""
+    pairs, alone, unclear, jpgs = [], [], [], {}
+    for dng in files:
+        folder, name = os.path.split(dng)
+        if folder not in jpgs:
+            jpgs[folder] = by_key(os.listdir(folder), JPG)
+        js = covers(jpgs[folder].get(key(name), []))
+        if len(js) == 1:
+            pairs.append((dng, os.path.join(folder, js[0])))
+        else:
+            (unclear if js else alone).append(dng)
+    return pairs, alone, unclear
+
+
+def split_list(text):
+    """The entries of a comma-separated list of DNGs. A comma only ends an entry after .dng, as names and folders can have
+    commas too. Quotation marks around an entry, as Windows copies paths, are taken off."""
+    parts = re.split(r'(?<=\.dng)\s*,|(?<=\.dng")\s*,', text, flags=re.IGNORECASE)
+    parts = [re.sub(r'^"([^"]*)"$', r"\1", part.strip(" \t\r\n,")).strip() for part in parts]
+    return [part for part in parts if part]
+
+
+def dng_list(text):
+    """argparse type of --dng-file-paths: the list as text, tidied up. Blank stays blank."""
+    if not text.strip():
+        return ""
+    entries = split_list(text)
+    if not entries:
+        raise argparse.ArgumentTypeError(f"takes DNG files with commas between them, not {text!r}")
+    return ", ".join(entries)
+
+
+def listed(text, folder):
+    """(the DNGs in the list text that are there, the entries that aren't), as full paths, each once. A name without a full
+    path is looked for in folder."""
+    there, missing = {}, {}
+    for entry in split_list(text):
+        path = os.path.abspath(os.path.join(folder, entry))
+        good = path.lower().endswith(DNG) and os.path.isfile(path)
+        (there if good else missing).setdefault(os.path.normcase(path), path)
+    return list(there.values()), list(missing.values())
+
+
+def shown(path, folder):
+    """A photo's path as people see it: from the photo folder, or in full when it is somewhere else."""
+    try:
+        short = os.path.relpath(path, folder) if folder else path
+    except ValueError:      # on another drive
+        return path
+    return path if short.split(os.sep)[0] == os.pardir else short
 
 
 def iso_date(text):
@@ -104,9 +162,10 @@ def exif(dng):
 
 
 class Selection:
-    """The photos in a folder, sorted by what a run does with them. DNGs outside the dates are only counted."""
+    """The photos in a folder, sorted by what a run does with them. DNGs outside the dates are only counted. files is the
+    text of a list of DNGs, which are then the only photos, whatever the other choices of photos say."""
 
-    def __init__(self, folder, ledger, recursive=False, redo=False, start="", end="", limit=0, replace=False):
+    def __init__(self, folder, ledger, recursive=False, redo=False, start="", end="", limit=0, replace=False, files=""):
         self.folder = folder
         self.replace = replace   # the person already said yes to the photos in permission, on the command line
         self.outside = 0      # taken before start or after end
@@ -115,7 +174,13 @@ class Selection:
         self.permission = []  # (dng, jpg, why): edited only if the person agrees
         self.matched = []     # matched before by this process, and left alone
         self.later = []       # left for another run by the limit
-        pairs, alone, unclear = find_pairs(folder, recursive)
+        self.missing = []     # in the list, but not a DNG that is there
+        if files:
+            there, self.missing = listed(files, folder)
+            pairs, alone, unclear = pair_files(there)
+            redo, start, end, limit = True, "", "", 0
+        else:
+            pairs, alone, unclear = find_pairs(folder, recursive)
 
         def within(dng):
             """Whether dng is in the dates; counts or notes it when it isn't."""
@@ -147,8 +212,15 @@ class Selection:
             self.ready = self.ready[:limit]
 
     def name(self, path):
-        """A photo's path as people see it: from the photo folder."""
-        return os.path.relpath(path, self.folder)
+        """A photo's path as people see it."""
+        return shown(path, self.folder)
+
+    def unusable(self):
+        """[(why, the photos)] for the DNGs that can't be matched at all."""
+        found = (("In the list, but there is no such DNG file", self.missing),
+                 ("Can't be matched: no JPG with the same name", self.alone),
+                 ("Can't be matched: several DNGs or JPGs with the same name", self.unclear))
+        return [(why, [self.name(d) for d in dngs]) for why, dngs in found if dngs]
 
     def listing(self):
         """The selection as text, for the preview."""
@@ -159,8 +231,7 @@ class Selection:
                   [f"{n(d)}  ({why})" for d, _, why in self.permission]),
                  ("Matched before by this process: left alone", [n(d) for d in self.matched]),
                  ("Left for another run by --maximum-photos", [n(d) for d in self.later]),
-                 ("Can't be matched: no JPG with the same name", [n(d) for d in self.alone]),
-                 ("Can't be matched: several DNGs or JPGs with the same name", [n(d) for d in self.unclear]),
+                 *self.unusable(),
                  ("Left out: no capture date in the DNG", [n(d) for d in self.undated])]
         lines = []
         for title, names in parts:

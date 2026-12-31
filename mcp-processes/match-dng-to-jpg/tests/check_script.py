@@ -26,6 +26,8 @@ found = os.path.join(W, "Match DNG to JPG report.csv")
 def read(): return list(csv.DictReader(open(found, encoding="utf-8-sig", newline="")))
 rows = {x["Photo"][4]: x for x in read()}
 assert [(n, rows[n]["Result"]) for n in rows] == [("1", "Saved"), ("2", "Skipped"), ("3", "Saved")], rows
+assert [rows[n]["Resolution"] for n in "123"] == ["4000 x 3000", "800 x 600", "800 x 600"] and all(rows[n]["Graphics card"] for n in "123"), rows
+assert "Estimated time: about" in r.stderr and "a rough guess" in r.stderr and "Photo 3 of 3, about" in r.stderr
 print("areas:", rows["3"]["Areas to lighten"], "|", rows["3"]["Areas to darken"], "|", rows["1"]["Areas to lighten"], "|", rows["1"]["Areas to darken"])
 left = [float(x.split()[-2]) for x in rows["3"]["Areas to lighten"].split("; ") if x]   # soft masks leave a little of a hard edge
 assert int(rows["3"]["Masked areas"]) >= 1 and max(left, default=0) <= 0.2, rows["3"]    # about 0.5 EV without masks
@@ -41,6 +43,9 @@ assert float(rows["1"]["Difference, final"]) < float(rows["1"]["Difference befor
 assert rows["1"]["Edit name"].startswith("Match Edits 20") and "framing" in rows["2"]["Check this one"]
 r = run("--preview", "FALSE", "--maximum-photos", "1"); assert r.returncode == 0 and len(read()) == 4 and read()[3]["Photo"][4] == "2", read()
 r = run(); assert "left alone: 2" in r.stdout and "Will be edited: 2" in r.stdout
+assert "for 2 photos (based on your last similar photo)" in r.stdout      # photo 3 has their size
+r = run("--dng-file-paths", os.path.join(F, "PXL_3.RAW-02.ORIGINAL.dng") + ", PXL_9.dng", "--maximum-photos", "1", "--start-date", "2099-01-01")
+assert "Will be edited: 1" in r.stdout and "no such DNG file: 1\n  PXL_9.dng" in r.stdout
 for n in (1, 2, 4): os.remove(os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng"))
 def shown():
     """Photo 3 as its sidecar develops it: (brightness, chroma, strength of its edges)."""

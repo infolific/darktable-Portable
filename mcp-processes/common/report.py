@@ -67,6 +67,15 @@ class Report:
             self.warn(f"nor could {self.waiting} ({exc})")
         return False
 
+    def read(self):
+        """Every line in the file, and those waiting, each a dict of texts. [] when there are none, or they can't be read."""
+        try:
+            lines = self._read(self.path)[1] + self._read(self.waiting)[1]
+        except (OSError, ValueError, csv.Error) as exc:
+            self.warn(f"the report {self.path} couldn't be read ({exc})")
+            return []
+        return [{name: excel_unsafe(value) for name, value in line.items()} for line in lines]
+
     def _id(self, line):
         return tuple(line.get(name, "") for name in self.key)
 

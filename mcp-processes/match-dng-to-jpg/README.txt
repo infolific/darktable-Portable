@@ -35,8 +35,11 @@ OPTIONS (--help lists them too)
                                FALSE: edit the photos
   --working-folder-path        needed: the folder for everything it writes
                                except the edits, created if it isn't there
-  --photo-folder-path          needed: the folder with the DNGs and JPGs
+  --photo-folder-path          needed: the folder with the DNGs and JPGs. Not needed
+                               when --dng-file-paths has only full paths
   --darktable-mcp-file-path    needed to edit: darktable-mcp.exe
+  --dng-file-paths             match only these DNGs, with commas between them (see
+                               CHOOSING PHOTOS)
   --include-subfolders         TRUE: also the photo folder's subfolders
   --redo-matched               TRUE: also redo photos matched before
   --replace-existing-edits     for photos edited by hand, or by something unknown:
@@ -62,6 +65,30 @@ CHOOSING PHOTOS
 - --maximum-photos takes photos in the order of their names, those that need no
   permission first. Matched photos are left alone, so the next run continues
   where the last one stopped.
+- --dng-file-paths matches only the DNGs you list:
+     --dng-file-paths "PXL_1.dng, PXL_2.dng, D:\Photos\2026-11\PXL_3.dng"
+  Each is a name in the photo folder or a full path, with .dng at its end. The list
+  overrides every other choice of photos: the dates, --maximum-photos and
+  --include-subfolders don't count, and photos matched before are matched again. Edits
+  made by hand still need your Yes, and --preview is still TRUE unless you change it.
+  Names with commas in them are fine. Listed files that aren't there, or have no JPG,
+  are named, and make the exit code of an editing run 1. The list works with
+  --clean-up-looks too.
+
+HOW LONG IT TAKES
+The preview ends with an estimate:
+  Estimated time: about 1 h 50 min for 42 photos (based on your last 10 similar photos)
+A run starts with the same line, and before each further photo says how long is left:
+  Photo 12 of 42, about 1 h 15 min left, done around 3:40 PM
+- The estimate goes by the report: the median of the seconds that your last 10 saved
+  photos took with the same resolution, the same number of versions
+  (--compare-looks), and the graphics card used or not.
+- If there are none, it takes the nearest ones and adjusts for the difference.
+- Without a report it is a rough guess from the resolution, and can be far off on your
+  computer. The first run makes the next estimate better.
+- During the run, the time left is corrected by how fast this run's photos went.
+- Reports from before 2.2.0 have no resolutions. For those photos it is read from the
+  DNGs, if they are still in the same place.
 
 LOOKS
 Match makes each DNG look like its JPG. Looks are for when you want something
@@ -181,9 +208,13 @@ open in Excel during a run, the new lines wait in "Match DNG to JPG report
   tell the match without them.
 - ISO, Exposure set, Denoise set: a high ISO or exposure with no denoise is worth
   a look at 100% for noise.
+- Resolution: of the DNG's raw image, in pixels.
+- Graphics card: its name. "Not used" is --use-gpu FALSE, and "Not usable" means that
+  darktable found no card it can use, or that the card failed.
 - Seconds: how long Match worked on the photo, saving included. The first photo of a
-  run also has darktable's start in it. A report from before 1.7.0 gets this
-  column at its right end.
+  run also has darktable's start in it.
+Columns that a report from an earlier version doesn't have yet are added at its right
+end.
 A report from before 2.0.0 keeps two columns that new lines leave blank, and that you
 can delete: "Difference, automatic match" and "Changes by the AI".
 
