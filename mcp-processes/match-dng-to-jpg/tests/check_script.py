@@ -57,5 +57,28 @@ now = shown(); print("bright, vivid, crisp:", was, "->", now); assert now[0] > w
 last = read()[-1]; assert last["Look"] == "bright, vivid, crisp" and rows["3"]["Look"] == "", last
 assert abs(float(last["Difference, final"]) - float(rows["3"]["Difference, final"])) < 0.3, last     # the numbers tell the match without the looks
 assert xmp(3).count('multi_name="JPG match lighten"') == 1   # the old edit's masks are gone
+# several versions to choose from, one of them picked as a person does it in the duplicate manager
+r = run("--preview", "FALSE", "--redo-matched", "TRUE", "--compare-looks", "moody, vivid + crisp"); assert r.returncode == 0 and "and 2 more versions" in r.stdout
+D = os.path.join(F, "PXL_3.RAW-02.ORIGINAL"); mine = [D + n + ".dng.xmp" for n in ("", "_01", "_02")]
+there = lambda: sorted(glob.glob(glob.escape(D) + "*.xmp")); assert there() == sorted(mine), there()
+assert read()[-1]["Look"] == "Versions: Plain match, Moody, Vivid + crisp", read()[-1]
+def versions():
+    """Brightness of each of photo 3's versions, all opened by darktable from the one DNG."""
+    s = darktable.Server(exe, os.path.join(T, "versions"), open(os.path.join(T, "versions.log"), "wb"), write_xmp="on import")
+    try:
+        s.tool("import_images", paths=[D + ".dng"])
+        return sorted(imaging.lab(imaging.arr(Image.open(io.BytesIO(s.tool("render", input={"imgid": i["imgid"]}, width=400, height=400))).convert("RGB")))[..., 0].mean()
+                      for i in s.tool("list_images"))
+    finally:
+        s.close()
+found = versions(); print("versions:", found); assert len(found) == 3 and found[1] - found[0] > 3, found     # moody is the darkest
+r = run("--clean-up-looks", "TRUE"); assert "Nothing picked yet: left alone: 1" in r.stdout and there() == sorted(mine)
+with open(mine[1], encoding="utf-8") as f: text = f.read()
+assert 'version_name="Moody"' in text
+with open(mine[1], "w", encoding="utf-8") as f: f.write(text.replace('version_name="Moody"', 'version_name="keep Moody"'))
+r = run("--clean-up-looks", "TRUE", "--preview", "FALSE"); assert r.returncode == 0 and "Cleaned up 1," in r.stdout
+assert there() == [mine[0]] and 'version_name="Moody"' in xmp(3)
+now = versions(); assert len(now) == 1 and abs(now[0] - found[0]) < 0.1, (now, found)
+r = run(); assert "left alone: 1" in r.stdout      # the pick counts as matched
 assert not os.listdir(os.path.join(W, "tmp"))
 print("SCRIPT PASS")

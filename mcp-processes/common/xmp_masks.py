@@ -7,6 +7,7 @@ import zlib
 
 GROUP, ELLIPSE = 4, 32              # darktable's mask types
 USE, SHOW, SUM = 1, 2, 128          # how a shape takes part in its group
+MARKER, ADDED = 1 << 18, 1 << 19    # the newer form: the first point of a group, and that its shapes add up
 EXPOSURE_VERSION, BLEND_VERSION, MASK_VERSION, ORDER_VERSION = 7, 15, 6, 4   # darktable 5.8's; later versions convert them
 # darktable's default blending settings, as it writes them to a sidecar
 BLENDING = zlib.decompress(base64.b64decode("eJxjYGBgYAFiCQYYOOHEgAZY0QWAgBGLGANDgz0Ej1Q+dlAx68oBEMbFxwX+AwGIBgCbGCeh"))
@@ -28,6 +29,56 @@ def _packed(data):
         return data.hex()
     small = zlib.compress(data)
     return "gz%02d" % min(len(data) // len(small) + 1, 99) + base64.b64encode(small).decode()
+
+
+def unpacked(text):
+    """The bytes of a value as darktable writes it in a sidecar. ValueError when it is something else."""
+    return zlib.decompress(base64.b64decode(text[4:])) if text.startswith("gz") else bytes.fromhex(text)
+
+
+def settled(entry):
+    """entry, the attributes of a history step or mask as {name: text}, in a form that stays the same when darktable
+    rewrites the sidecar. Its darkroom saves an edit again once it was open, compressed in its own way and with the drawn
+    masks that add_exposures made in its newer form: a group starts with a marker that says how its shapes add up."""
+    out = dict(entry)
+    try:
+        for name in ("params", "blendop_params", "mask_points"):
+            if name in out:
+                out[name] = unpacked(out[name]).hex()
+        if out.get("blendop_version") == str(BLEND_VERSION) and out.get("blendop_params", "")[:8] == "03000000":
+            out["blendop_params"] = "11000000" + out["blendop_params"][8:]
+        if out.get("mask_version") in ("6", "7"):
+            if out.get("mask_type") == str(GROUP):
+                shapes = _shapes(out)
+                if shapes is None:
+                    return out
+                out.update(mask_points=shapes, mask_nb="")
+            out["mask_version"] = "6 or 7"
+    except (ValueError, zlib.error, struct.error):
+        pass                    # not in a form known here, so any change counts
+    return out
+
+
+def _shapes(group):
+    """The shapes of a group as text, the same for darktable's old and new form. None when it has a setting that
+    add_exposures doesn't make."""
+    data, count = bytes.fromhex(group["mask_points"]), int(group["mask_nb"])
+    size = len(data) // count if count else 0
+    points = [(*struct.unpack_from("<iiif", data, i * size), data[i * size + 16:(i + 1) * size]) for i in range(count)]
+    if group["mask_version"] == "6":
+        states = [p[2] for p in points]
+        if size != 16 or not count or states != [USE | SHOW] + [USE | SHOW | SUM] * (count - 1):
+            return None
+        added = count > 1
+    else:
+        plain = struct.pack("<f", 1.0)      # a group's own opacity; everything else that is new is zero
+        if size < 176 or any(p[4][:156].strip(b"\0") or p[4][156:160] != plain or p[4][160:].strip(b"\0") for p in points):
+            return None
+        (_, _, state, opacity, _), *points = points
+        if opacity != 1 or state not in (MARKER, MARKER | ADDED) or any(p[2] != USE | SHOW for p in points):
+            return None
+        added = state == MARKER | ADDED
+    return repr((added, [(number, parent, opacity) for number, parent, _, opacity, _ in points]))
 
 
 def _mask(step, number, kind, name, points, count):

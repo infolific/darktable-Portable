@@ -12,6 +12,7 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
+import compare  # noqa: E402
 import copies  # noqa: E402
 import darktable  # noqa: E402
 import imaging  # noqa: E402
@@ -51,11 +52,11 @@ SAME_SCENE = 0.5     # a framing similarity below this probably means two differ
 
 
 class App:
-    def __init__(self, exe, data, workers, folder, look=(), gpu=False, **choices):
+    def __init__(self, exe, data, workers, folder, look=(), gpu=False, compare_looks=(), **choices):
         """workers is how many small renders are made at the same time. look holds the names of the looks to add to every match.
-        gpu says whether to use the graphics card for the large renders. choices are Selection's: recursive, redo, start, end,
+        compare_looks holds lists of such names: each photo then also gets a version with each. gpu says whether to use the graphics card for the large renders. choices are Selection's: recursive, redo, start, end,
         limit and replace."""
-        self.look = list(look)
+        self.look, self.compare_looks = list(look), [list(names) for names in compare_looks]
         self.gpu, self.gpu_tested = gpu, False
         self.folder, self.choices = folder, choices
         self.exe, self.data, self.workers = exe, data, workers
@@ -144,6 +145,12 @@ class App:
         if sel.replace:
             self.allow_blocked()
 
+    def looks_text(self):
+        """The looks of a saved photo, for the report."""
+        if self.compare_looks:
+            return "Versions: " + ", ".join([compare.PLAIN] + [compare.title(names) for names in self.compare_looks])
+        return ", ".join(self.look)
+
     def note_result(self, dng, result, m=None, note="", name=""):
         """Add what happened to a photo to the report."""
         seconds = "" if self.started is None else round(time.monotonic() - self.started)
@@ -166,7 +173,7 @@ class App:
                           HIGHLIGHTS: zone("highlights"), GREEN_RED: m.score["green_red"], BLUE_YELLOW: m.score["blue_yellow"],
                           COLORFUL: round(colorful, 1), FRAMING: round(m.similarity, 2), SHARPNESS: m.sharpness or "",
                           EXPOSURE: round(m.values["exposure"], 2), DENOISE: round(m.values["denoise"], 2),
-                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers), LOOK: ", ".join(self.look) if result == "Saved" else ""})
+                          MASKED: sum(len(ellipses) for _, _, ellipses, _ in m.layers), LOOK: self.looks_text() if result == "Saved" else ""})
         self.report_file.add(**cells)
 
     def ask_permission(self):
@@ -248,8 +255,10 @@ class App:
         if m.similarity < SAME_SCENE:       # and nobody looks at the pictures to tell
             raise Skip("the framing doesn't line up with the JPG")
         self.check_permitted(dng, "while this was running")
-        name, defaults = write_sidecar(self, dng, m)
-        self.ledger.add(sidecar.signature(sidecar.ET.parse(sidecar.path_for(dng)).getroot()), dng, m.score["average"])
+        edits, defaults = write_sidecars(self, dng, m)
+        for e in edits:
+            self.ledger.add(sidecar.ET.parse(e.path).getroot(), dng, m.score["average"], e.name if self.compare_looks else "")
+        name = ", ".join(e.name for e in edits)
         self.log(f"saved {sidecar.path_for(dng)} as \"{name}\"; history steps 1-{defaults} are darktable's defaults; "
                  f"{time.monotonic() - self.started:.0f}s in all")
         return name
@@ -286,7 +295,8 @@ class App:
         self.saved += 1
         self.note_result(dng, "Saved", m, name=name)
         weak = "  <- check this one" if m.score["average"] > ACCEPTABLE else ""
-        return (f"saved {os.path.basename(sidecar.path_for(dng))}, difference {m.score_before['average']} -> "
+        more = f" and {len(self.compare_looks)} more versions" if self.compare_looks else ""
+        return (f"saved {os.path.basename(sidecar.path_for(dng))}{more}, difference {m.score_before['average']} -> "
                 f"{m.score['average']}{weak}")
 
     def run(self):
@@ -325,46 +335,97 @@ class NotTheSame(RuntimeError):
     """The saved edit doesn't look like the match when it is read back."""
 
 
-def write_sidecar(app, dng, m):
-    """darktable writes the edit, the looks included; only its darktable part is then put into the existing sidecar, if
-    there is one. Returns (the edit's name, how many history steps are darktable's defaults)."""
-    p = sidecar.path_for(dng)
-    original = app.fingerprint(dng)
-    name = f"Match Edits {time.strftime('%Y-%m-%d %H:%M')}"
-    values, image = m.values, m.image
-    if app.look:
-        values = looks.apply(m, app.look)
-        image = m.whole(values)
-    app.last_backup = sidecar.backup(dng, os.path.join(app.data, "xmp-backups"))
-    # written beside a copy, so that nothing of an older edit gets into it, such as its masks
+class Edit:
+    """An edit to save: its name in darktable, its slider values and the picture they should give. path is its sidecar, data
+    what goes into it, and copy a copy of the photo with the same sidecar beside it."""
+
+    def __init__(self, name, values, image):
+        self.name, self.values, self.image = name, values, image
+        self.path, self.data, self.copy = "", b"", ""
+
+
+def planned_edits(app, m):
+    """The edits to save for a match: one, or with looks to compare the plain match and one for each."""
+    def with_look(name, names):
+        values = looks.apply(m, names) if names else m.values
+        return Edit(name, values, m.whole(values) if names else m.image)
+    if not app.compare_looks:
+        return [with_look(f"Match Edits {time.strftime('%Y-%m-%d %H:%M')}", app.look)]
+    return [with_look(compare.PLAIN, [])] + [with_look(compare.title(names), names) for names in app.compare_looks]
+
+
+def write_sidecars(app, dng, m):
+    """Save the first of the planned edits as the photo's main sidecar and the others as further versions of it. darktable writes them;
+    only the darktable part is then put into the existing main sidecar, and every version starts with the other data in it.
+    Versions from an earlier comparison are replaced, unless a person changed or marked them. Either all is saved, or
+    everything is as it was. Returns (the edits, how many history steps are darktable's defaults)."""
+    edits = planned_edits(app, m)
+    main, original = sidecar.path_for(dng), app.fingerprint(dng)
+    old = [v for v in sidecar.versions(dng, app.ledger) if v.number and v.entry and not compare.marked(v)] if app.compare_looks else []
+    numbers = sidecar.free_numbers(dng, [v.number for v in old])
+    for e in edits:
+        e.path = sidecar.version_path(dng, next(numbers)) if e is not edits[0] else main
     folder = tempfile.mkdtemp(prefix="save-", dir=app.temp)
     try:
-        copy = shutil.copyfile(dng, os.path.join(folder, os.path.basename(dng)))
-        defaults = darktable.write_edit(app.writer(), copy, m.stack(values), matcher.ALLOWED, m.layers)
-        with open(sidecar.path_for(copy), "rb") as f:
-            fresh = f.read()
+        fresh = []
+        for i, e in enumerate(edits):
+            # written beside a copy, so that nothing of an older edit gets into it, such as its masks
+            os.mkdir(os.path.join(folder, str(i)))
+            copy = os.path.join(folder, str(i), os.path.basename(dng))
+            if i:
+                same_file(edits[0].copy, copy)
+            else:
+                shutil.copyfile(dng, copy)
+            defaults = darktable.write_edit(app.writer(), copy, m.stack(e.values), matcher.ALLOWED, m.layers)
+            with open(sidecar.path_for(copy), "rb") as f:
+                fresh.append(f.read())
+            data = sidecar.merge(original or fresh[0], fresh[i], e.name)
+            sidecar.write_atomic(sidecar.path_for(copy), data)
+            e.data, e.copy = data, copy
+        before = {main: original, **{v.path: v.data for v in old}}
+        for path in before:
+            sidecar.backup(path, os.path.join(app.data, "xmp-backups"))
+        try:
+            for e in edits:
+                sidecar.write_atomic(e.path, e.data)
+            check_saved(app, dng, edits)
+        except BaseException:
+            for path in {**before, **{e.path: b"" for e in edits if e.path not in before}}:
+                if before.get(path):
+                    sidecar.write_atomic(path, before[path])
+                elif os.path.exists(path):
+                    os.remove(path)
+            raise
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+    for v in old:
+        if v.path not in [e.path for e in edits]:
+            sidecar.remove(v.path)
+    return edits, defaults
+
+
+def same_file(path, other):
+    """Make other the same file as path, or a copy where the disk can't do that."""
     try:
-        sidecar.write_atomic(p, sidecar.merge(original or fresh, fresh, name))
-        # prove that darktable reads the saved sidecar back as the same picture, always on the CPU
-        size = max(image.shape[:2])
-        check = darktable.Server(app.exe, os.path.join(app.temp, f"check{time.time_ns()}"), app.dtlog)
-        try:
-            i = check.tool("import_images", paths=[dng])["images"][0]["imgid"]
+        os.link(path, other)
+    except OSError:
+        shutil.copyfile(path, other)
+
+
+def check_saved(app, dng, edits):
+    """Prove that darktable reads each saved sidecar back as the same picture, always on the CPU. Further versions are read
+    beside their copy of the photo, as darktable-mcp can't tell a photo's versions apart."""
+    check = darktable.Server(app.exe, os.path.join(app.temp, f"check{time.time_ns()}"), app.dtlog)
+    try:
+        for e in edits:
+            size = max(e.image.shape[:2])
+            i = check.tool("import_images", paths=[dng if e is edits[0] else e.copy])["images"][0]["imgid"]
             png = check.tool("render", input={"imgid": i}, width=size, height=size)
             got = imaging.arr(imaging.Image.open(imaging.io.BytesIO(png)).convert("RGB"))
-        finally:
-            check.close()
-        if got.shape != image.shape or imaging.difference(got, image)["average"] > SAME:
-            raise NotTheSame("the saved edit didn't look the same when darktable read it back")
-    except BaseException:
-        if original:
-            sidecar.write_atomic(p, original)
-        elif os.path.exists(p):
-            os.remove(p)
-        raise
-    return name, defaults
+            if got.shape != e.image.shape or imaging.difference(got, e.image)["average"] > SAME:
+                raise NotTheSame("the saved edit didn't look the same when darktable read it back")
+    finally:
+        check.close()
 
 
 def make_parser():
@@ -386,6 +447,7 @@ def make_parser():
     parser.add_argument("--light", choices=("as the JPG", "bright", "open shadows", "moody"), default="as the JPG", help="a look to add")
     parser.add_argument("--color", choices=("as the JPG", "vivid", "warm", "cool"), default="as the JPG", help="a look to add")
     parser.add_argument("--detail", choices=("as the JPG", "crisp", "soft"), default="as the JPG", help="a look to add")
+    parser.add_argument("--compare-looks", metavar="LOOKS", type=compare.looks_list, help="looks to make a version with each")
     parser.add_argument("--use-gpu", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="FALSE: leave the graphics card alone")
     return parser
@@ -400,7 +462,7 @@ def main():
                                          "--photo-folder-path": "folder"})
     app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), WORKERS,
               paths["--photo-folder-path"], launcher.chosen_looks(args),
-              gpu=args.use_gpu is not False,
+              gpu=args.use_gpu is not False, compare_looks=compare.parse(args.compare_looks) if args.compare_looks else (),
               recursive=args.include_subfolders, redo=args.redo_matched, start=args.start_date, end=args.end_date,
               limit=args.maximum_photos or 0, replace=args.replace_existing_edits)
     try:

@@ -8,6 +8,9 @@ The launching script: makes Google Pixel DNGs look like the phone's JPGs with da
   * a preview (the default), which lists what would happen to each photo and changes nothing;
   * --preview FALSE, which starts editor.py to match the photos and save the edits.
 
+With --clean-up-looks TRUE it doesn't match: it keeps the version picked for each photo that --compare-looks made several
+versions of. That works on the XMP files alone, without darktable.
+
 Requirements
   darktable 5.8 or later. Python 3.8+ for this script. The editing needs NumPy and Pillow; the packaged zip has a Python
   with both, which is used when it is there.
@@ -28,18 +31,20 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
+import compare  # noqa: E402
 import selection  # noqa: E402
 import sidecar  # noqa: E402
-from app_base import (ArgumentParser, DataFileLocked, EXIT_OK, fail, note, number, say,  # noqa: E402
+from app_base import (ArgumentParser, DataFileLocked, EXIT_FAILED, EXIT_OK, fail, note, number, say,  # noqa: E402
                       setup_working_folder, tolerant_output, warn, yes_no)
 from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "2.0.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "2.1.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-31"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -146,6 +151,14 @@ def make_parser() -> ArgumentParser:
                         help="a look to add once the photo matches its JPG\n"
                              "crisp: sharper than the JPG, with more local contrast. Brings out noise too\n"
                              "soft: gentler fine detail, for people")
+    parser.add_argument("--compare-looks", metavar="LOOKS", type=compare.looks_list,
+                        help="make several versions of each photo to choose from: the plain match, and one for each look in "
+                             "this list. Commas separate the versions, and + mixes looks in one: \"moody, vivid + crisp\". "
+                             "darktable shows them in the duplicate manager (blank: one version)")
+    parser.add_argument("--clean-up-looks", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
+                        help="TRUE: don't match, but keep one version of each photo made with --compare-looks: the one with the "
+                             "word keep in its name in darktable, or the only one left. The others are backed up and removed\n"
+                             "FALSE: match photos")
     parser.add_argument("--use-gpu", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: darktable uses the graphics card for large renders, once it has shown that it gives "
                              "the same picture as the CPU\n"
@@ -166,7 +179,7 @@ def editor_command(paths: dict, folder: str, args) -> list:
                "--redo-matched": "TRUE" if args.redo_matched else "FALSE",
                "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
                "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--light": args.light,
-               "--color": args.color, "--detail": args.detail,
+               "--color": args.color, "--detail": args.detail, "--compare-looks": args.compare_looks,
                "--use-gpu": "FALSE" if args.use_gpu is False else "TRUE"}
     # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so pass this script's encoding on
     utf8 = "1" if (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
@@ -178,12 +191,17 @@ NEEDED = {"--working-folder-path": "new folder", "--photo-folder-path": "folder"
 NEEDED_TO_EDIT = {"--darktable-mcp-file-path": "file"}
 
 
-def select(paths: dict, args) -> selection.Selection:
-    """The photos this run is about. Reads the photo folder and the record of earlier edits, and changes nothing."""
+def read_ledger(paths: dict) -> sidecar.Ledger:
+    """The record of the edits this process made."""
     try:
-        ledger = sidecar.Ledger(os.path.join(paths["--working-folder-path"], "edited-by-this-tool.json"))
+        return sidecar.Ledger(os.path.join(paths["--working-folder-path"], "edited-by-this-tool.json"))
     except DataFileLocked as exc:
         fail(str(exc))
+
+
+def select(paths: dict, args) -> selection.Selection:
+    """The photos this run is about. Reads the photo folder and the record of earlier edits, and changes nothing."""
+    ledger = read_ledger(paths)
     return selection.Selection(paths["--photo-folder-path"], ledger, bool(args.include_subfolders), bool(args.redo_matched),
                                args.start_date, args.end_date, args.maximum_photos or 0, bool(args.replace_existing_edits))
 
@@ -207,16 +225,67 @@ def show_preview(paths: dict, args, chosen: selection.Selection):
     note("This was a preview: nothing was changed. To edit the photos, run it again with --preview FALSE.")
 
 
+def darktable_is_open() -> bool:
+    """Whether darktable's window is open. False when Windows can't say."""
+    try:
+        found = subprocess.run(["tasklist", "/FI", "IMAGENAME eq darktable.exe", "/FO", "CSV", "/NH"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return b'"darktable.exe"' in found.lower()
+
+
+def clean_up(paths: dict, args, preview: bool):
+    """Keep the picked version of each photo and remove the others, or list what that would do. Exits."""
+    if not os.path.isdir(paths["--working-folder-path"]):
+        fail(f"there is no folder at {paths['--working-folder-path']} (--working-folder-path). Use the one the versions were made "
+             "with: its record tells which versions are this process's own")
+    chosen = compare.CleanUp(paths["--photo-folder-path"], read_ledger(paths), bool(args.include_subfolders), args.start_date,
+                             args.end_date, args.maximum_photos or 0)
+    if preview:
+        say(chosen.listing())
+        note("\nThis was a preview: nothing was changed. To clean up, close darktable and run it again with --preview FALSE.")
+        sys.exit(EXIT_OK)
+    ready = len(chosen.plans[compare.READY])
+    if ready and darktable_is_open():
+        fail("close darktable first. It would write the versions it has open back to the folder. Nothing was changed")
+    with open(os.path.join(paths["--working-folder-path"], "log.txt"), "a", encoding="utf-8") as log:
+        def tell(text):
+            say(text)
+            log.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "clean up: " + text + "\n")
+        failed = chosen.run(os.path.join(paths["--working-folder-path"], "xmp-backups"), tell)
+    alone = len(chosen.plans[compare.WAITING]) + len(chosen.plans[compare.STUCK])
+    say(f"Cleaned up {ready - failed}, failed {failed}, left alone {alone}.")
+    if alone:
+        note("To see why photos were left alone, run it with --preview TRUE.")
+    sys.exit(EXIT_FAILED if failed else EXIT_OK)
+
+
+def check_together(parser, args):
+    """Options that contradict each other are a mistake."""
+    if args.start_date and args.end_date and args.start_date > args.end_date:
+        parser.error(f"--start-date {args.start_date} is after --end-date {args.end_date}")
+    if args.compare_looks and chosen_looks(args):
+        parser.error("use either --compare-looks, or --light, --color and --detail")
+    if args.clean_up_looks is True:
+        matching = {"--compare-looks": args.compare_looks, "--light, --color and --detail": chosen_looks(args),
+                    "--redo-matched": args.redo_matched is True, "--replace-existing-edits": args.replace_existing_edits is True}
+        for option, given in matching.items():
+            if given:
+                parser.error(f"{option} can't be used with --clean-up-looks TRUE, which doesn't match photos")
+
+
 def main():
     """Show the preview, or edit the photos."""
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
-    if args.start_date and args.end_date and args.start_date > args.end_date:
-        parser.error(f"--start-date {args.start_date} is after --end-date {args.end_date}")
+    check_together(parser, args)
     preview = args.preview is not False
-    needed = dict(NEEDED, **({} if preview else NEEDED_TO_EDIT))
+    needed = dict(NEEDED, **({} if preview or args.clean_up_looks is True else NEEDED_TO_EDIT))
     paths = checked_paths(parser, args, needed)
+    if args.clean_up_looks is True:
+        clean_up(paths, args, preview)
     chosen = select(paths, args)
     note(f"Photos:         {paths['--photo-folder-path']}")
     note(f"Working folder: {paths['--working-folder-path']}")
@@ -224,6 +293,8 @@ def main():
         note(f"Taken:          {args.start_date or 'any day'} to {args.end_date or 'any day'}")
     if chosen_looks(args):
         note(f"Look:           {', '.join(chosen_looks(args))}")
+    if args.compare_looks:
+        note("Versions:       " + ", ".join([compare.PLAIN] + [compare.title(look) for look in compare.parse(args.compare_looks)]))
     note("")
     if preview:
         show_preview(paths, args, chosen)

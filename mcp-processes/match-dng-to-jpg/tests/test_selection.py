@@ -86,7 +86,7 @@ def test_who_made_the_edits(photo):
     photo("default", xmp=DEFAULT)
     photo("manual", xmp=MANUAL)
     own = photo("own", xmp=MANUAL)
-    photo.ledger.add(sidecar.signature(sidecar.ET.parse(own + ".xmp").getroot()), own, 2.5)
+    photo.ledger.add(sidecar.ET.parse(own + ".xmp").getroot(), own, 2.5)
     s = photo.select()
     assert (names(s.ready), names(s.permission), names(s.matched)) == (["default", "none"], ["manual"], ["own"])
     text = s.listing()

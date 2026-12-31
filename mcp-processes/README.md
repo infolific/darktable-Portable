@@ -19,7 +19,7 @@ Jobs done with darktable's MCP server (`darktable-mcp.exe`, darktable 5.8 or lat
 | `common/darktable.py` | Runs `darktable-mcp.exe` on an in-memory library in a temporary folder, on the CPU or the graphics card; `Photo` allows only the modules it is given; `write_edit` has darktable write a sidecar |
 | `common/xmp_masks.py` | Adds exposures with drawn masks to a sidecar, which darktable's MCP server can't do |
 | `common/report.py` | A process's CSV report for Excel, one file that every run adds to |
-| `common/sidecar.py` | XMP sidecars: who made the edits, the record of a process's own edits, backups, merging |
+| `common/sidecar.py` | XMP sidecars: who made the edits, the record of a process's own edits, a photo's versions, backups, merging |
 | `common/permission.py` | The Yes/No window that asks before edits are replaced |
 | `tools/build_zip.py` | Builds `mcp-processes.zip`: every process, `common/` and one Python with NumPy, Pillow and rawpy, in this same layout |
 

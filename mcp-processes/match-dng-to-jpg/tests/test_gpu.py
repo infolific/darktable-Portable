@@ -125,14 +125,12 @@ def saves(monkeypatch):
     editor = importlib.import_module("editor")
     out = type("Saves", (), {"done": [], "problems": []})()
 
-    def write_sidecar(a, dng, m):
+    def write_sidecars(a, dng, m):
         if out.problems:
             raise out.problems.pop(0)
         out.done.append(dng)
-        return "Edits", 11
-    monkeypatch.setattr(editor, "write_sidecar", write_sidecar)
-    monkeypatch.setattr(editor.sidecar, "signature", lambda root: "")
-    monkeypatch.setattr(editor.sidecar.ET, "parse", lambda path: editor.sidecar.ET.ElementTree())
+        return [], 11
+    monkeypatch.setattr(editor, "write_sidecars", write_sidecars)
     return out
 
 
@@ -174,8 +172,8 @@ def test_report_tells_the_seconds_each_photo_took(app, saves, monkeypatch):
         clock[0] += seconds
     monkeypatch.setattr(editor.matcher.Match, "run", lambda m: takes(100))
 
-    write = editor.write_sidecar
-    monkeypatch.setattr(editor, "write_sidecar", lambda *a: takes(20) or write(*a))
+    write = editor.write_sidecars
+    monkeypatch.setattr(editor, "write_sidecars", lambda *a: takes(20) or write(*a))
     saves.problems = [editor.NotTheSame("the saved edit didn't look the same")]
     old = app.report_file.path                     # a report from before there was such a column
     with open(old, "w", encoding="utf-8-sig", newline="") as fh:
