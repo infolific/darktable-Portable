@@ -15,7 +15,8 @@ jobs:
         with: {python-version: "3.13"}
       - name: Make the screen large enough for the window tests
         shell: pwsh
-        run: try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
       - name: Test the launching scripts
         shell: pwsh
         run: |
