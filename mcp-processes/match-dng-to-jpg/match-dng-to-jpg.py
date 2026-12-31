@@ -46,7 +46,7 @@ from report import Report  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "2.2.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "2.3.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-31"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -161,10 +161,12 @@ def make_parser() -> ArgumentParser:
     parser.add_argument("--compare-looks", metavar="LOOKS", type=compare.looks_list,
                         help="make several versions of each photo to choose from: the plain match, and one for each look in "
                              "this list. Commas separate the versions, and + mixes looks in one: \"moody, vivid + crisp\". "
-                             "darktable shows them in the duplicate manager (blank: one version)")
+                             "darktable shows them in the duplicate manager. --light, --color and --detail are ignored "
+                             "(blank: one version)")
     parser.add_argument("--clean-up-looks", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="TRUE: don't match, but keep one version of each photo made with --compare-looks: the one with the "
-                             "word keep in its name in darktable, or the only one left. The others are backed up and removed\n"
+                             "word keep in its name in darktable, or the only one left. The others are backed up and removed. "
+                             "Options for matching are ignored\n"
                              "FALSE: match photos")
     parser.add_argument("--use-gpu", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: darktable uses the graphics card for large renders, once it has shown that it gives "
@@ -209,13 +211,6 @@ def needed_paths(args, *more) -> dict:
     if not needs_photo_folder(args):
         del needed["--photo-folder-path"]
     return needed
-
-
-def overridden(args) -> list:
-    """The options given that the list of DNGs overrides."""
-    given = {"--start-date": args.start_date, "--end-date": args.end_date, "--maximum-photos": args.maximum_photos,
-             "--include-subfolders": args.include_subfolders is True}
-    return [option for option, value in given.items() if value] if args.dng_file_paths else []
 
 
 def read_ledger(paths: dict) -> sidecar.Ledger:
@@ -307,18 +302,37 @@ def clean_up(paths: dict, args, preview: bool):
     sys.exit(EXIT_FAILED if failed or chosen.missing else EXIT_OK)
 
 
-def check_together(parser, args):
-    """Options that contradict each other are a mistake."""
-    if not args.dng_file_paths and args.start_date and args.end_date and args.start_date > args.end_date:
-        parser.error(f"--start-date {args.start_date} is after --end-date {args.end_date}")
-    if args.compare_looks and chosen_looks(args):
-        parser.error("use either --compare-looks, or --light, --color and --detail")
+def ignore(args, why: str, options: dict) -> list:
+    """Set the options that were given back to their defaults, so nothing later acts on them. options maps each to its
+    default. Returns the line that tells about it, if there is anything to tell."""
+    names = {option: option[2:].replace("-", "_") for option in options}
+    given = [option for option, default in options.items() if getattr(args, names[option]) not in ("", default)]
+    for option in given:
+        setattr(args, names[option], options[option])
+    return [f"Ignored, because {why}: {', '.join(given)}"] if given else []
+
+
+LOOKS = {"--light": "as the JPG", "--color": "as the JPG", "--detail": "as the JPG"}
+
+
+def settle_conflicts(args) -> list:
+    """Options that contradict each other don't stop the run, as a script launcher keeps old values: the one that comes
+    first here wins, and the others are ignored. --preview TRUE needs no rule, as it only lists what any of them would do.
+    Returns the lines that tell about it."""
+    told = []
     if args.clean_up_looks is True:
-        matching = {"--compare-looks": args.compare_looks, "--light, --color and --detail": chosen_looks(args),
-                    "--redo-matched": args.redo_matched is True, "--replace-existing-edits": args.replace_existing_edits is True}
-        for option, given in matching.items():
-            if given:
-                parser.error(f"{option} can't be used with --clean-up-looks TRUE, which doesn't match photos")
+        told += ignore(args, "--clean-up-looks TRUE doesn't match photos",
+                       {"--compare-looks": "", **LOOKS, "--redo-matched": False, "--replace-existing-edits": False})
+    if args.compare_looks:
+        told += ignore(args, "--compare-looks chooses the looks", LOOKS)
+    if args.dng_file_paths:
+        told += ignore(args, "--dng-file-paths chooses the photos",
+                       {"--start-date": "", "--end-date": "", "--maximum-photos": "", "--include-subfolders": False})
+    if args.start_date and args.end_date and args.start_date > args.end_date:
+        # ignoring either date would take in photos that nobody asked for
+        args.start_date, args.end_date = args.end_date, args.start_date
+        told.append(f"--start-date is after --end-date, so they are swapped: {args.start_date} to {args.end_date}")
+    return told
 
 
 def main():
@@ -326,11 +340,11 @@ def main():
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
-    check_together(parser, args)
+    ignored = settle_conflicts(args)
     preview = args.preview is not False
     paths = checked_paths(parser, args, needed_paths(args, {} if preview or args.clean_up_looks is True else NEEDED_TO_EDIT))
-    if overridden(args):
-        note(f"Not used, because --dng-file-paths chooses the photos: {', '.join(overridden(args))}")
+    for line in ignored:
+        note(line)
     if args.clean_up_looks is True:
         clean_up(paths, args, preview)
     chosen = select(paths, args)
@@ -339,7 +353,7 @@ def main():
     if "--photo-folder-path" in paths:
         note(f"{'Photo folder:  ' if args.dng_file_paths else 'Photos:        '} {paths['--photo-folder-path']}")
     note(f"Working folder: {paths['--working-folder-path']}")
-    if (args.start_date or args.end_date) and not args.dng_file_paths:
+    if args.start_date or args.end_date:
         note(f"Taken:          {args.start_date or 'any day'} to {args.end_date or 'any day'}")
     if chosen_looks(args):
         note(f"Look:           {', '.join(chosen_looks(args))}")

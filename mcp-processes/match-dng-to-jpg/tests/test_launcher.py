@@ -106,8 +106,7 @@ def test_needed_paths(options, option):
 
 @pytest.mark.parametrize("args", [("D:\\Photos",), ("--redo-matched",), ("--use-gpu", "TRUE", "--use-gpu", "TRUE"),
                                   ("--photo-folder", "x"), ("--redo-matched", "maybe"),
-                                  ("--start-date", "22/12/2026"), ("--end-date", "2026-02-30"), ("--maximum-photos", "0"),
-                                  ("--start-date", "2026-12-23", "--end-date", "2026-12-22")])
+                                  ("--start-date", "22/12/2026"), ("--end-date", "2026-02-30"), ("--maximum-photos", "0")])
 def test_mistakes(options, args):
     assert run(*flat(options), *args).returncode == 2
 

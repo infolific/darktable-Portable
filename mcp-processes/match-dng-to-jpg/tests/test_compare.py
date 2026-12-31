@@ -310,10 +310,38 @@ def test_clean_up_waits_for_darktable_to_be_closed(photo, monkeypatch, capsys):
     assert done.value.code == 0 and len(files(photo)) == 1
 
 
-@pytest.mark.parametrize("options", [("--compare-looks", "moody", "--light", "bright"), ("--compare-looks", "nice"),
-                                     ("--clean-up-looks", "TRUE", "--compare-looks", "moody"), ("--clean-up-looks", "TRUE", "--redo-matched", "TRUE")])
-def test_options_that_do_not_go_together(photo, options):
-    r = run(photo, *options)
+MATCHING = ("--compare-looks", "moody", "--light", "bright", "--redo-matched", "TRUE", "--replace-existing-edits", "TRUE")
+
+
+def test_clean_up_wins_over_matching(photo):
+    """Leftover options for matching don't stop it, and a preview still changes nothing."""
+    write(photo(), 1, xmp("keep Bright", 1))
+    ignored = "Ignored, because --clean-up-looks TRUE doesn't match photos: --compare-looks, --light, --redo-matched, --replace-existing-edits\n"
+    r = run(photo, "--clean-up-looks", "TRUE", *MATCHING)
+    assert r.returncode == 0 and ignored in r.stderr and "Will be cleaned up: 1" in r.stdout and len(files(photo)) == 3
+    r = run(photo, "--clean-up-looks", "TRUE", *MATCHING, "--preview", "FALSE")
+    assert r.returncode == 0 and ignored in r.stderr and "Cleaned up 1, failed 0" in r.stdout and len(files(photo)) == 1
+
+
+@pytest.mark.parametrize("given, left, told", [
+    (("--compare-looks", "moody", "--light", "bright", "--detail", "soft"), {"compare_looks": "moody", "light": "as the JPG", "detail": "as the JPG"},
+     ["Ignored, because --compare-looks chooses the looks: --light, --detail"]),
+    (("--dng-file-paths", "p.dng", "--start-date", "2026-12-23", "--end-date", "2026-12-22", "--maximum-photos", "1", "--include-subfolders", "TRUE"),
+     {"start_date": "", "end_date": "", "maximum_photos": "", "include_subfolders": False},
+     ["Ignored, because --dng-file-paths chooses the photos: --start-date, --end-date, --maximum-photos, --include-subfolders"]),
+    (("--start-date", "2026-12-23", "--end-date", "2026-12-22"), {"start_date": "2026-12-22", "end_date": "2026-12-23"},
+     ["--start-date is after --end-date, so they are swapped: 2026-12-22 to 2026-12-23"]),
+    (("--light", "bright", "--redo-matched", "TRUE", "--start-date", "2026-12-22", "--end-date", "2026-12-22"),
+     {"light": "bright", "redo_matched": True, "start_date": "2026-12-22"}, []),
+    (("--clean-up-looks", "TRUE", "--light", "", "--redo-matched", "", "--compare-looks", ""), {"clean_up_looks": True}, [])])
+def test_which_option_wins(given, left, told):
+    args = launcher.make_parser().parse_args(list(given))
+    assert launcher.settle_conflicts(args) == told
+    assert {name: getattr(args, name) for name in left} == left
+
+
+def test_a_look_that_does_not_exist_is_a_mistake(photo):
+    r = run(photo, "--compare-looks", "nice")
     assert r.returncode == 2 and "Error:" in r.stderr
 
 

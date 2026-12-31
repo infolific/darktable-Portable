@@ -58,6 +58,17 @@ OPTIONS (--help lists them too)
                                for large renders (see SPEED)
                                FALSE: the CPU does everything
 
+OPTIONS THAT CONFLICT
+Options that don't go together don't stop the run. One wins, the others are ignored,
+and the output says which:
+- --preview TRUE wins over everything: nothing is changed.
+- --clean-up-looks TRUE wins over the options for matching: --compare-looks, --light,
+  --color, --detail, --redo-matched and --replace-existing-edits.
+- --compare-looks wins over --light, --color and --detail.
+- --dng-file-paths wins over the dates, --maximum-photos and --include-subfolders.
+- A start date after the end date is swapped with it.
+A value that can't be right, such as a date that doesn't exist, still stops the run.
+
 CHOOSING PHOTOS
 - The dates are compared with the capture date in the DNG's EXIF data, by the
   camera's clock. File dates aren't used, and neither are file names, which Pixel
@@ -117,7 +128,7 @@ takes the time, is done once for each photo.
    in one:
      --preview FALSE --compare-looks "moody, vivid + crisp"
    Each photo gets the plain match and one version for each look. --light, --color
-   and --detail can't be used in the same run. For photos you matched before, add
+   and --detail are ignored in such a run. For photos you matched before, add
    --redo-matched TRUE.
 2. Open a photo in darktable. The duplicate manager, on the left of the darkroom,
    lists the versions by name: "Plain match", "Moody", "Vivid + crisp". Hold the
