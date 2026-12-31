@@ -60,7 +60,7 @@ print("scale:", app.px(100), "size:", app.winfo_width(), app.winfo_height(), app
 assert len(app.chosen()) == 3
 app.check([rows["2"]], False)
 app.start()
-wait(lambda: app.run and app.run.step)
+wait(lambda: app.run.step == "Matching brightness and colors")
 shoot("window-matching")
 app.stop()      # the first photo is finished, and the third not started
 wait(lambda: not app.run)

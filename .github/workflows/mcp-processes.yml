@@ -21,7 +21,6 @@ jobs:
         shell: pwsh
         run: |
           pip install -q pytest numpy==2.6.0 pillow==13.0.0 rawpy==0.28.0 zstandard
-          python mcp-processes/match-dng-to-jpg/tests/diagnose.py
           python -m pytest mcp-processes
       - name: Build the zip
         shell: pwsh
