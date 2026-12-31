@@ -21,7 +21,7 @@ jobs:
         shell: pwsh
         run: |
           pip install -q pytest numpy==2.6.0 pillow==13.0.0 rawpy==0.28.0 zstandard
-          python -m pytest mcp-processes
+          python mcp-processes/match-dng-to-jpg/tests/diagnose.py; python mcp-processes/match-dng-to-jpg/tests/diagnose.py -k 'cleaning'; python mcp-processes/match-dng-to-jpg/tests/diagnose.py -k 'not cleaning'; exit 1
       - name: Build the zip
         shell: pwsh
         run: python mcp-processes/tools/build_zip.py --output-file-path mcp-processes.zip
