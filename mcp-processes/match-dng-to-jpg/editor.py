@@ -20,6 +20,7 @@ import imaging  # noqa: E402
 import looks  # noqa: E402
 import matcher  # noqa: E402
 import selection  # noqa: E402
+import session  # noqa: E402
 import sidecar  # noqa: E402
 from app_base import (ArgumentParser, EXIT_FAILED, EXIT_OK, note, number, say, setup_working_folder,  # noqa: E402
                       tolerant_output, yes_no)
@@ -53,15 +54,15 @@ SAME_SCENE = 0.5     # a framing similarity below this probably means two differ
 
 
 class App:
-    def __init__(self, exe, data, workers, folder, look=(), gpu=False, compare_looks=(), **choices):
+    def __init__(self, exe, data, workers, folder, look=(), gpu=False, compare_looks=(), window=None, **choices):
         """workers is how many small renders are made at the same time. look holds the names of the looks to add to every match.
         compare_looks holds lists of such names: each photo then also gets a version with each. gpu says whether to use the graphics card for the large renders. choices are Selection's: recursive, redo, start, end,
-        limit, replace and files."""
+        limit, replace and files. window is the Session of a window that started this run and chose its photos."""
         self.look, self.compare_looks = list(look), [list(names) for names in compare_looks]
         self.gpu, self.gpu_tested = gpu, False
         self.card = ""          # the graphics card's name, once darktable uses it
         self.no_card = estimate.NOT_USABLE if gpu else estimate.NOT_USED      # what the report says without one
-        self.folder, self.choices = folder, choices
+        self.folder, self.choices, self.window = folder, choices, window
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
         sessions = os.path.join(data, "tmp")
@@ -83,12 +84,18 @@ class App:
         self.logfile.write(time.strftime("%Y-%m-%d %H:%M:%S ") + s + "\n")
         self.logfile.flush()
 
+    def tell(self, event, **facts):
+        """Tell the window that started this run, if one did, how far it is."""
+        if self.window:
+            say(session.line(event, **facts))
+
     def get_servers(self):
         """(one darktable for large renders, several for small ones), started when they aren't running. The two kinds take
         turns, so each can have the whole computer."""
         if any(s.p.poll() is not None for s in self.large + self.small):
             self.stop_servers()
         if not self.large:
+            self.tell("step", what="Starting darktable")
             folder = tempfile.mkdtemp(prefix="servers-", dir=self.temp)
             if self.gpu:
                 self.large = [self.gpu_server(folder)]
@@ -142,6 +149,8 @@ class App:
     # ---- folder
     def scan(self):
         """Queue the folder's photos that need no permission, and list those that do in blocked."""
+        if self.window:
+            self.choices["files"], self.may_replace = self.window.read()
         sel = selection.Selection(self.folder, self.ledger, **self.choices)
         self.queue = [(dng, jpg) for dng, jpg, _ in sel.ready]
         self.blocked, self.allowed = list(sel.permission), {}
@@ -185,29 +194,29 @@ class App:
 
     def ask_permission(self):
         """Ask the person whether the edits of the blocked photos may be replaced. Returns what came of it, as a sentence."""
-        shown = "\n".join("  " + selection.shown(b[0], self.folder) for b in self.blocked[:12])
-        more = f"\n  and {len(self.blocked) - 12} more" if len(self.blocked) > 12 else ""
-        ok = ask_person(f"These {len(self.blocked)} photos have darktable edits that weren't confirmed as made by this tool:\n\n{shown}{more}"
-                        "\n\nReplace those edits with a fresh match to the JPG? The old XMP files are backed up first.\n\n"
-                        "Yes = replace them.   No = leave these photos alone.", APP_NAME, ANSWER_WITHIN)
-        if not ok:
-            n = len(self.blocked)
-            for dng, _, why in self.blocked:
-                self.note_result(dng, "Left alone: edited before", note=why)
-            self.blocked = []
-            return f"No permission: {n} photos stay untouched."
-        n = self.allow_blocked()
-        return f"Permission given: {n} photos were added."
+        if self.window:     # it asked before it started this run
+            n = self.allow_blocked(self.may_replace)
+        elif ask_person(selection.permission_question([b[0] for b in self.blocked], self.folder), APP_NAME, ANSWER_WITHIN):
+            n = self.allow_blocked()
+        else:
+            n = 0
+        left = len(self.blocked)
+        for dng, _, why in self.blocked:
+            self.note_result(dng, "Left alone: edited before", note=why)
+            self.tell("done", dng=dng, result="Left alone", text=why)
+        self.blocked = []
+        return " ".join(([f"Permission given: {n} photos were added."] if n else [])
+                        + ([f"No permission: {left} photos stay untouched."] if left else []))
 
-    def allow_blocked(self):
+    def allow_blocked(self, only=None):
         """Queue the photos that need permission, for the edits they have now. Only for a person's yes: in the window, or
-        as --replace-existing-edits. Returns how many."""
-        for dng, jpg, _ in self.blocked:
+        as --replace-existing-edits. only: the DNGs that the yes was for, None for all. Returns how many."""
+        yes = [b for b in self.blocked if only is None or b[0] in only]
+        for dng, jpg, _ in yes:
             self.allowed[dng] = self.fingerprint(dng)
             self.queue.append((dng, jpg))
-        n = len(self.blocked)
-        self.blocked = []
-        return n
+        self.blocked = [b for b in self.blocked if b not in yes]
+        return len(yes)
 
     @staticmethod
     def fingerprint(dng):
@@ -232,6 +241,7 @@ class App:
         c = copies.Copies(*servers, dng, tempfile.mkdtemp(prefix="photo-", dir=self.temp), matcher.ALLOWED, self.writer, self.log)
         try:
             m = matcher.Match(c, imaging.load_jpg(jpg))
+            m.step = lambda what: self.tell("step", what=what)
             if self.gpu and not self.gpu_tested:
                 t = time.monotonic()
                 same = self.test_gpu(m)
@@ -285,6 +295,7 @@ class App:
             self.check_permitted(dng, "since the folder was scanned")
             self.started = time.monotonic()
             m = self.match_photo(dng, jpg)
+            self.tell("step", what="Saving")
             try:
                 name = self.save(dng, m)
             except NotTheSame as e:
@@ -331,16 +342,26 @@ class App:
         """Match and save every photo in the selection, saying how each went. Returns the exit code: 1 when a photo failed."""
         self.scan()
         if self.blocked:
-            note(f"{len(self.blocked)} photos have edits made by someone or something else. Answer the Yes/No window (no answer means No).")
+            if not self.window:
+                note(f"{len(self.blocked)} photos have edits made by someone or something else. Answer the Yes/No window (no answer means No).")
             note(self.ask_permission())
         photos = [dng for dng, _ in self.queue]
         self.new_estimate(photos)
         if photos:
             note(f"{self.estimate.text()}, done {estimate.finish(self.estimate.seconds())}")
         for i, (dng, jpg) in enumerate(self.queue, 1):
+            if self.window and self.window.asked_to_stop():
+                note(f"Stopped. {estimate.count(len(photos) - i + 1)} left for another run.")
+                break
             if i > 1:
                 self.tell_time_left(i, photos[i - 1:])
-            say(f"{i} of {len(self.queue)}  {selection.shown(dng, self.folder)}: {self.edit(dng, jpg)}")
+            self.tell("photo", dng=dng, number=i, of=len(photos), seconds=self.estimate.seconds(photos[i - 1:]),
+                      this=self.estimate.seconds([dng]))
+            before = self.saved, self.skipped
+            result = self.edit(dng, jpg)
+            say(f"{i} of {len(self.queue)}  {selection.shown(dng, self.folder)}: {result}")
+            self.tell("done", dng=dng, text=result,
+                      result=SAVED if self.saved > before[0] else "Skipped" if self.skipped > before[1] else "Failed")
         say(f"Saved {self.saved}, skipped or failed {self.skipped + self.failed}.")
         if self.report_file.saved_to:
             note(f"Report: {self.report_file.saved_to}")
@@ -470,6 +491,8 @@ def make_parser():
     parser.add_argument("--darktable-mcp-file-path", metavar="FILE", help="darktable-mcp.exe")
     parser.add_argument("--photo-folder-path", metavar="FOLDER", help="the folder with the DNGs and JPGs")
     parser.add_argument("--dng-file-paths", metavar="FILES", type=selection.dng_list, help="only these DNGs, with commas between them")
+    parser.add_argument("--session-folder-path", metavar="FOLDER",
+                        help="where the window that starts this run puts the photos it chose, instead of the choices of photos here")
     parser.add_argument("--include-subfolders", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
                         help="also match the photos in its subfolders")
     parser.add_argument("--redo-matched", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
@@ -493,10 +516,14 @@ def main():
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
-    paths = checked_paths(parser, args, launcher.needed_paths(args, launcher.NEEDED_TO_EDIT))
+    needed = launcher.needed_paths(args, launcher.NEEDED_TO_EDIT)
+    window = session.Session(os.path.abspath(args.session_folder_path)) if args.session_folder_path else None
+    if window and not args.photo_folder_path:
+        needed.pop("--photo-folder-path", None)      # the window gives the photos' full paths
+    paths = checked_paths(parser, args, needed)
     app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), WORKERS,
               paths.get("--photo-folder-path", ""), launcher.chosen_looks(args),
-              gpu=args.use_gpu is not False, compare_looks=compare.parse(args.compare_looks) if args.compare_looks else (),
+              gpu=args.use_gpu is not False, compare_looks=compare.parse(args.compare_looks) if args.compare_looks else (), window=window,
               recursive=args.include_subfolders, redo=args.redo_matched, start=args.start_date, end=args.end_date,
               limit=args.maximum_photos or 0, replace=args.replace_existing_edits, files=args.dng_file_paths)
     try:

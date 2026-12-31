@@ -13,10 +13,13 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
+      - name: Make the screen large enough for the window tests
+        shell: pwsh
+        run: try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
       - name: Test the launching scripts
         shell: pwsh
         run: |
-          pip install -q pytest numpy==2.6.0 pillow==13.0.0 rawpy==0.28.0
+          pip install -q pytest numpy==2.6.0 pillow==13.0.0 rawpy==0.28.0 zstandard
           python -m pytest mcp-processes
       - name: Build the zip
         shell: pwsh
@@ -26,7 +29,14 @@ jobs:
         run: |
           pip download scikit-image==0.26.0 --no-deps -d ski -q
           python -m zipfile -e (Get-Item ski/*.whl).FullName ski/x
-          ./mcp-processes/match-dng-to-jpg/tests/windows.ps1 -Zip (Resolve-Path mcp-processes.zip) -Photos (Resolve-Path ski/x/skimage/data)
+          ./mcp-processes/match-dng-to-jpg/tests/windows.ps1 -Zip (Resolve-Path mcp-processes.zip) -Photos (Resolve-Path ski/x/skimage/data) -Pictures (Join-Path $PWD pictures)
+      # what the window looks like on Windows
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
       # one plain zip to download, not a zip inside GitHub's artifact zip
       - uses: actions/upload-artifact@v7
         with:

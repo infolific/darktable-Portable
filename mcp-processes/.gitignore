@@ -9,3 +9,5 @@ log.txt
 *.log
 * report.csv
 * report (waiting).csv
+match-dng-to-jpg.ini
+match-dng-to-jpg.lock

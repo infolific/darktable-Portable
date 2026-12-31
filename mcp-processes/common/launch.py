@@ -22,11 +22,17 @@ def checked_paths(parser, args, required: dict) -> dict:
         check_quotes(parser, "--" + option.replace("_", "-"), path)
     paths = {option: os.path.abspath(path) for option, path in given.items()}
     for option, path in paths.items():
-        if required[option] == "new folder":
-            continue
-        if not (os.path.isdir if required[option] == "folder" else os.path.isfile)(path):
-            fail(f"there is no {required[option]} at {path} ({option})")
+        problem = path_problem(path, required[option])
+        if problem:
+            fail(f"{problem} ({option})")
     return paths
+
+
+def path_problem(path: str, kind: str) -> str:
+    """What is wrong with a path that has to be a "file", a "folder" or a "new folder", blank when nothing is."""
+    if kind == "new folder" or (os.path.isdir if kind == "folder" else os.path.isfile)(path):
+        return ""
+    return f"there is no {kind} at {path}"
 
 
 def check_quotes(parser, option: str, value):
@@ -37,13 +43,41 @@ def check_quotes(parser, option: str, value):
                      '"D:\\Photos\\")')
 
 
-def python_for(modules) -> str:
+class NoPython(RuntimeError):
+    """There is no Python here with the modules that are needed; says what to do."""
+
+
+def find_python(modules) -> str:
     """The Python a process's own work runs with: the one in the package, else the one running now, if it has the
     modules it needs (import names)."""
     if os.path.isfile(BUNDLED_PYTHON):
         return BUNDLED_PYTHON
     missing = [m for m in modules if importlib.util.find_spec(m) is None]
     if missing:
-        fail(f"this Python has no {' or '.join(missing)}. Install NumPy and Pillow, or use the packaged zip, which has "
-             "its own Python")
+        raise NoPython(f"this Python has no {' or '.join(missing)}. Install NumPy and Pillow, or use the packaged zip, which "
+                       "has its own Python")
     return sys.executable
+
+
+def python_for(modules) -> str:
+    """find_python for a launching script: ends the run when there is none."""
+    try:
+        return find_python(modules)
+    except NoPython as exc:
+        fail(str(exc))
+
+
+def window_python() -> str:
+    """The Python that can show a window: the package's, else the one running now. NoPython when neither can. A package's
+    python folder from before there was a window has no Tkinter, and git pull doesn't replace that folder."""
+    folder = os.path.dirname(BUNDLED_PYTHON)
+    if os.path.isfile(BUNDLED_PYTHON) and os.path.isfile(os.path.join(folder, "DLLs", "_tkinter.pyd")):
+        return BUNDLED_PYTHON
+    # Linux packages can have Pillow without its ImageTk; each name needs the ones before it to be looked up
+    if all(importlib.util.find_spec(m) for m in ("tkinter", "_tkinter", "PIL", "PIL.ImageTk")):
+        return sys.executable
+    if os.path.isfile(BUNDLED_PYTHON):
+        raise NoPython(f"the Python in {folder} is from before there was a window. Replace that folder with the python folder "
+                       "from the latest zip")
+    raise NoPython("a window needs a Python with Tkinter and Pillow. Install them, or use the packaged zip, which has its own "
+                   "Python")

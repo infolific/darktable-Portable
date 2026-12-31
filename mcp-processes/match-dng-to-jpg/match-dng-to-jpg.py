@@ -3,8 +3,9 @@
 Match DNG to JPG
 ================
 
-The launching script: makes Google Pixel DNGs look like the phone's JPGs with darktable. It has two ways to run:
+The launching script: makes Google Pixel DNGs look like the phone's JPGs with darktable. It has three ways to run:
 
+  * --gui TRUE, which opens a window with every option, the photos and the report (window.py);
   * a preview (the default), which lists what would happen to each photo and changes nothing;
   * --preview FALSE, which starts editor.py to match the photos and save the edits.
 
@@ -12,15 +13,17 @@ With --clean-up-looks TRUE it doesn't match: it keeps the version picked for eac
 versions of. That works on the XMP files alone, without darktable.
 
 Requirements
-  darktable 5.8 or later. Python 3.8+ for this script. The editing needs NumPy and Pillow; the packaged zip has a Python
-  with both, which is used when it is there.
+  darktable 5.8 or later. Python 3.8+ for this script. The editing needs NumPy and Pillow, and the window Tkinter and
+  Pillow; the packaged zip has a Python with all of them, which is used when it is there.
 
 Usage
+  python match-dng-to-jpg.py --gui TRUE [options]
   python match-dng-to-jpg.py --photo-folder-path FOLDER --working-folder-path FOLDER [options]
   python match-dng-to-jpg.py --preview FALSE --photo-folder-path FOLDER --working-folder-path FOLDER
       --darktable-mcp-file-path FILE [options]
 
   --help lists every option. No path is built in, guessed or remembered: a run names the ones it still needs.
+  Only the window remembers what was chosen in it, in the working folder.
 
   Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.
 """
@@ -41,12 +44,12 @@ import selection  # noqa: E402
 import sidecar  # noqa: E402
 from app_base import (ArgumentParser, DataFileLocked, EXIT_FAILED, EXIT_OK, fail, note, number, say,  # noqa: E402
                       setup_working_folder, tolerant_output, warn, yes_no)
-from launch import checked_paths, python_for  # noqa: E402
+from launch import NoPython, check_quotes, checked_paths, python_for, window_python  # noqa: E402
 from report import Report  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "2.3.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "2.4.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-31"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -109,6 +112,11 @@ def make_parser() -> ArgumentParser:
                                                   "Shows a preview unless --preview FALSE is given.",
                             epilog="Exit codes: 0 done, 1 the task couldn't be done, 2 a mistake on the command line.\n"
                                    + brand_line())
+    parser.add_argument("--gui", type=yes_no, choices=("TRUE", "FALSE"), default="FALSE",
+                        help="TRUE: open a window to choose the photos and options, start the matching and read the report. The "
+                             "other options fill it in, and those left at their defaults are as they were in it last time. "
+                             "--preview doesn't count: nothing is changed until you click Start\n"
+                             "FALSE: run without a window")
     parser.add_argument("--preview", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: list what would happen to each photo, and who made the edits it already has. "
                              "Nothing is changed or started\n"
@@ -175,13 +183,17 @@ def make_parser() -> ArgumentParser:
     return parser
 
 
+EDITOR_NEEDS = ("numpy", "PIL")     # the modules editor.py needs
+
+
 def chosen_looks(args) -> list:
     """The looks to add to every match, from the options for them."""
     return [look for look in (args.light, args.color, args.detail) if look and look != "as the JPG"]
 
 
-def editor_command(paths: dict, folder: str, args) -> list:
-    """The command that starts editor.py. --name=VALUE, so a value can start with a hyphen."""
+def editor_command(paths: dict, folder: str, args, python: str = "", **more) -> list:
+    """The command that starts editor.py, with python, or the one there is for it. more holds options that only editor.py has.
+    --name=VALUE, so a value can start with a hyphen."""
     options = {"--working-folder-path": folder, "--darktable-mcp-file-path": paths["--darktable-mcp-file-path"],
                "--photo-folder-path": paths.get("--photo-folder-path", ""), "--dng-file-paths": args.dng_file_paths,
                "--include-subfolders": "TRUE" if args.include_subfolders else "FALSE",
@@ -189,10 +201,11 @@ def editor_command(paths: dict, folder: str, args) -> list:
                "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
                "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--light": args.light,
                "--color": args.color, "--detail": args.detail, "--compare-looks": args.compare_looks,
-               "--use-gpu": "FALSE" if args.use_gpu is False else "TRUE"}
-    # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so pass this script's encoding on
-    utf8 = "1" if (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
-    return ([python_for(("numpy", "PIL")), "-I", "-X", f"utf8={utf8}", os.path.join(HERE, "editor.py")]
+               "--use-gpu": "FALSE" if args.use_gpu is False else "TRUE",
+               **{"--" + name.replace("_", "-"): value for name, value in more.items()}}
+    # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so pass this script's encoding on. The window, which gives python, reads UTF-8
+    utf8 = "1" if python or (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
+    return ([python or python_for(EDITOR_NEEDS), "-I", "-X", f"utf8={utf8}", os.path.join(HERE, "editor.py")]
             + [f"{name}={value}" for name, value in options.items()])
 
 
@@ -229,16 +242,21 @@ def select(paths: dict, args) -> selection.Selection:
                                args.dng_file_paths)
 
 
+def time_estimate(working_folder: str, args, photos: list, warn=warn) -> estimate.Estimate:
+    """How long matching these photos will take, by the report in the working folder."""
+    report = Report(estimate.report_path(working_folder, APP_NAME), (), (estimate.RUN, estimate.FOLDER, estimate.PHOTO), warn)
+    past = estimate.history(report.read())
+    versions = len(compare.parse(args.compare_looks)) if args.compare_looks else 0
+    return estimate.Estimate(past, photos, versions, estimate.expects_card(past, args.use_gpu is not False))
+
+
 def tell_time(paths: dict, args, chosen: selection.Selection):
     """Print how long matching the selection will take."""
     asked = [] if chosen.replace else [dng for dng, *_ in chosen.permission]
     photos = [dng for dng, *_ in chosen.ready + chosen.permission]
     if not photos:
         return
-    report = Report(estimate.report_path(paths["--working-folder-path"], APP_NAME), (), (estimate.RUN, estimate.FOLDER, estimate.PHOTO), warn)
-    past = estimate.history(report.read())
-    versions = len(compare.parse(args.compare_looks)) if args.compare_looks else 0
-    guess = estimate.Estimate(past, photos, versions, estimate.expects_card(past, args.use_gpu is not False))
+    guess = time_estimate(paths["--working-folder-path"], args, photos)
     say("\n" + guess.text())
     if asked:
         say(f"That includes {estimate.duration(guess.seconds(asked))} for {estimate.count(len(asked))} edited only if you say Yes")
@@ -268,10 +286,29 @@ def darktable_is_open() -> bool:
     """Whether darktable's window is open. False when Windows can't say."""
     try:
         found = subprocess.run(["tasklist", "/FI", "IMAGENAME eq darktable.exe", "/FO", "CSV", "/NH"], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30).stdout
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     except (OSError, subprocess.SubprocessError):
         return False
     return b'"darktable.exe"' in found.lower()
+
+
+CLOSE_DARKTABLE = "close darktable first. It would write the versions it has open back to the folder. Nothing was changed"
+
+
+def plan_clean_up(paths: dict, args, ledger: sidecar.Ledger) -> compare.CleanUp:
+    """What the cleanup would do to the photos that the options choose."""
+    return compare.CleanUp(paths.get("--photo-folder-path", ""), ledger, bool(args.include_subfolders), args.start_date,
+                           args.end_date, args.maximum_photos or 0, args.dng_file_paths)
+
+
+def run_clean_up(working_folder: str, chosen: compare.CleanUp, show) -> int:
+    """Do what the cleanup planned, with a line for show(text) and the log about each photo. Returns how many failed."""
+    with open(os.path.join(working_folder, "log.txt"), "a", encoding="utf-8") as log:
+        def tell(text):
+            show(text)
+            log.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "clean up: " + text + "\n")
+        return chosen.run(os.path.join(working_folder, "xmp-backups"), tell)
 
 
 def clean_up(paths: dict, args, preview: bool):
@@ -279,20 +316,15 @@ def clean_up(paths: dict, args, preview: bool):
     if not os.path.isdir(paths["--working-folder-path"]):
         fail(f"there is no folder at {paths['--working-folder-path']} (--working-folder-path). Use the one the versions were made "
              "with: its record tells which versions are this process's own")
-    chosen = compare.CleanUp(paths.get("--photo-folder-path", ""), read_ledger(paths), bool(args.include_subfolders), args.start_date,
-                             args.end_date, args.maximum_photos or 0, args.dng_file_paths)
+    chosen = plan_clean_up(paths, args, read_ledger(paths))
     if preview:
         say(chosen.listing())
         note("\nThis was a preview: nothing was changed. To clean up, close darktable and run it again with --preview FALSE.")
         sys.exit(EXIT_OK)
     ready = len(chosen.plans[compare.READY])
     if ready and darktable_is_open():
-        fail("close darktable first. It would write the versions it has open back to the folder. Nothing was changed")
-    with open(os.path.join(paths["--working-folder-path"], "log.txt"), "a", encoding="utf-8") as log:
-        def tell(text):
-            say(text)
-            log.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "clean up: " + text + "\n")
-        failed = chosen.run(os.path.join(paths["--working-folder-path"], "xmp-backups"), tell)
+        fail(CLOSE_DARKTABLE)
+    failed = run_clean_up(paths["--working-folder-path"], chosen, say)
     for dng in chosen.missing:
         say(f"{selection.shown(dng, chosen.folder)}: in the list, but there is no such DNG file")
     alone = len(chosen.plans[compare.WAITING]) + len(chosen.plans[compare.STUCK]) + len(chosen.others)
@@ -335,11 +367,27 @@ def settle_conflicts(args) -> list:
     return told
 
 
+def open_window(parser: ArgumentParser, args) -> int:
+    """Show the window until it is closed, with the package's Python when this isn't it. Returns the exit code."""
+    for option, value in vars(args).items():
+        check_quotes(parser, "--" + option.replace("_", "-"), value)
+    try:
+        python = window_python()
+    except NoPython as exc:
+        fail(str(exc))
+    if os.path.normcase(os.path.abspath(python)) != os.path.normcase(os.path.abspath(sys.executable)):
+        return subprocess.call([python, "-I", os.path.abspath(__file__)] + sys.argv[1:])
+    import window
+    return window.open_window(args)
+
+
 def main():
-    """Show the preview, or edit the photos."""
+    """Open the window, show the preview, or edit the photos."""
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
+    if args.gui is True:
+        sys.exit(open_window(parser, args))
     ignored = settle_conflicts(args)
     preview = args.preview is not False
     paths = checked_paths(parser, args, needed_paths(args, {} if preview or args.clean_up_looks is True else NEEDED_TO_EDIT))

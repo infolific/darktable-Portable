@@ -86,15 +86,24 @@ def dng_list(text):
     return ", ".join(entries)
 
 
-def listed(text, folder):
-    """(the DNGs in the list text that are there, the entries that aren't), as full paths, each once. A name without a full
-    path is looked for in folder."""
+def listed(files, folder):
+    """(the DNGs in the list files that are there, the entries that aren't), as full paths, each once. files is the list as
+    text, or a list of paths. A name without a full path is looked for in folder."""
     there, missing = {}, {}
-    for entry in split_list(text):
+    for entry in split_list(files) if isinstance(files, str) else files:
         path = os.path.abspath(os.path.join(folder, entry))
         good = path.lower().endswith(DNG) and os.path.isfile(path)
         (there if good else missing).setdefault(os.path.normcase(path), path)
     return list(there.values()), list(missing.values())
+
+
+def permission_question(dngs, folder):
+    """What the person is asked before edits that this process didn't make are replaced."""
+    names = "\n".join("  " + shown(dng, folder) for dng in dngs[:12])
+    more = f"\n  and {len(dngs) - 12} more" if len(dngs) > 12 else ""
+    return (f"These {len(dngs)} photos have darktable edits that weren't confirmed as made by this tool:\n\n{names}{more}"
+            "\n\nReplace those edits with a fresh match to the JPG? The old XMP files are backed up first.\n\n"
+            "Yes = replace them.   No = leave these photos alone.")
 
 
 def shown(path, folder):
@@ -161,55 +170,99 @@ def exif(dng):
     return taken, iso
 
 
+# what a run does with a photo, and why some are left out
+READY, PERMISSION, MATCHED, LATER = "ready", "permission", "matched", "later"
+ALONE, UNCLEAR, UNDATED, OUTSIDE = "alone", "unclear", "undated", "outside"
+
+
+class Photo:
+    """A DNG and what a run does with it: jpg is blank when it has none of its own, state is one of the words above, and
+    why says in words who made the edits it has."""
+
+    def __init__(self, dng, jpg, state, why=""):
+        self.dng, self.jpg, self.state, self.why = dng, jpg, state, why
+
+
+class Facts:
+    """What the files say about the photos. The window keeps one, so that another choice of photos doesn't read every file
+    again; forget a photo once its files changed."""
+
+    def __init__(self, ledger):
+        self.ledger = ledger
+        self._taken, self._kinds, self._pairs = {}, {}, {}
+
+    @staticmethod
+    def _kept(found, key, read):
+        if key not in found:
+            found[key] = read()
+        return found[key]
+
+    def pairs(self, folder, recursive):
+        """find_pairs, read once."""
+        return self._kept(self._pairs, (folder, bool(recursive)), lambda: find_pairs(folder, recursive))
+
+    def taken(self, dng):
+        """capture_time, read once."""
+        return self._kept(self._taken, dng, lambda: capture_time(dng))
+
+    def kind(self, dng):
+        """sidecar.classify, read once."""
+        return self._kept(self._kinds, dng, lambda: sidecar.classify(dng, self.ledger))
+
+    def forget(self, dng):
+        """Read again who made the photo's edits when that is asked for next."""
+        self._kinds.pop(dng, None)
+
+
 class Selection:
     """The photos in a folder, sorted by what a run does with them. DNGs outside the dates are only counted. files is the
-    text of a list of DNGs, which are then the only photos, whatever the other choices of photos say."""
+    text of a list of DNGs, or their full paths, which are then the only photos, whatever the other choices of photos say.
+    photos has every DNG once, in folder order."""
 
-    def __init__(self, folder, ledger, recursive=False, redo=False, start="", end="", limit=0, replace=False, files=""):
+    def __init__(self, folder, ledger, recursive=False, redo=False, start="", end="", limit=0, replace=False, files="", facts=None):
+        facts = facts or Facts(ledger)
         self.folder = folder
         self.replace = replace   # the person already said yes to the photos in permission, on the command line
-        self.outside = 0      # taken before start or after end
-        self.undated = []     # no capture date, while start or end is given
-        self.ready = []       # (dng, jpg, why): edited without asking
-        self.permission = []  # (dng, jpg, why): edited only if the person agrees
-        self.matched = []     # matched before by this process, and left alone
-        self.later = []       # left for another run by the limit
         self.missing = []     # in the list, but not a DNG that is there
         if files:
             there, self.missing = listed(files, folder)
             pairs, alone, unclear = pair_files(there)
             redo, start, end, limit = True, "", "", 0
         else:
-            pairs, alone, unclear = find_pairs(folder, recursive)
+            pairs, alone, unclear = facts.pairs(folder, recursive)
 
-        def within(dng):
-            """Whether dng is in the dates; counts or notes it when it isn't."""
+        def outside(dng):
+            """UNDATED or OUTSIDE for a photo that the dates leave out, else blank."""
             if not start and not end:
-                return True
-            day = capture_time(dng)[:10]
+                return ""
+            day = facts.taken(dng)[:10]
             if not day:
-                self.undated.append(dng)
-            elif (start and day < start) or (end and day > end):
-                self.outside += 1
-            else:
-                return True
-            return False
+                return UNDATED
+            return OUTSIDE if (start and day < start) or (end and day > end) else ""
 
-        self.alone = [d for d in alone if within(d)]
-        self.unclear = [d for d in unclear if within(d)]
+        without = [Photo(d, "", outside(d) or state) for state, dngs in ((ALONE, alone), (UNCLEAR, unclear)) for d in dngs]
+        paired = []
         for dng, jpg in pairs:
-            if not within(dng):
-                continue
-            kind, why = sidecar.classify(dng, ledger)
-            if kind == "tool" and not redo:
-                self.matched.append(dng)
-            else:
-                (self.permission if kind in sidecar.NEED_PERMISSION else self.ready).append((dng, jpg, why))
-        if limit:
-            # the ones that need no question first, so that a trial of 5 photos does 5
-            self.later = [p[0] for p in self.ready[limit:] + self.permission[max(0, limit - len(self.ready)):]]
-            self.permission = self.permission[:max(0, limit - len(self.ready))]
-            self.ready = self.ready[:limit]
+            state, why = outside(dng), ""
+            if not state:
+                kind, why = facts.kind(dng)
+                state = MATCHED if kind == "tool" and not redo else PERMISSION if kind in sidecar.NEED_PERMISSION else READY
+            paired.append(Photo(dng, jpg, state, why))
+        # the ones that need no question first, so that a trial of 5 photos does 5
+        later = [p for state in (READY, PERMISSION) for p in paired if p.state == state][limit:] if limit else []
+        for photo in later:
+            photo.state = LATER
+        self.photos = without + paired if files else sorted(without + paired, key=lambda p: (os.path.dirname(p.dng), os.path.basename(p.dng)))
+
+        def some(state):
+            return [p for p in without + paired if p.state == state]
+        self.ready = [(p.dng, p.jpg, p.why) for p in some(READY)]              # edited without asking
+        self.permission = [(p.dng, p.jpg, p.why) for p in some(PERMISSION)]    # edited only if the person agrees
+        self.matched = [p.dng for p in some(MATCHED)]      # matched before by this process, and left alone
+        self.later = [p.dng for p in later]                # left for another run by the limit
+        self.alone, self.unclear = [p.dng for p in some(ALONE)], [p.dng for p in some(UNCLEAR)]
+        self.undated = [p.dng for p in some(UNDATED)]      # no capture date, while start or end is given
+        self.outside = len(some(OUTSIDE))                  # taken before start or after end
 
     def name(self, path):
         """A photo's path as people see it."""

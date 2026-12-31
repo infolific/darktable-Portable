@@ -85,6 +85,7 @@ class Match:
     def __init__(self, copies, jpg_image):
         """copies is a Copies: the photo at full size, a small copy of it for quick renders, and both with masks."""
         self.copies = copies
+        self.step = lambda what: None            # told what is being worked on, for the window
         self.photo, self.quick = copies.photo, copies.quick
         self.plain = photo = copies.photo        # stays without masks
         self.layers = []                         # the masked exposures, for xmp_masks.add_exposures
@@ -444,10 +445,15 @@ class Match:
         return busy, [found[0][1:]]
 
     def run(self):
+        self.step("Lining it up with the JPG")
         self.align()
+        self.step("Matching brightness and colors")
         self.fit()
+        self.step("Masking areas")
         self.mask()
+        self.step("Matching sharpness")
         self.detail()
+        self.step("Correcting and comparing")
         self.fit(((4, 1, EVERY),), search=False)      # masks and sharpening moved the colors a little
         self.review()
         # what a stop of exposure does to each area, so that a leftover difference can be told as an exposure to mask in

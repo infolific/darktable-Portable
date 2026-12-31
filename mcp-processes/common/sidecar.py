@@ -85,10 +85,10 @@ def path_for(dng):
 class Ledger:
     """Fingerprints of edits this tool saved. Only a person deleting the file loses them."""
 
-    def __init__(self, path):
+    def __init__(self, path, warn=None):
         self.path = path
         # a damaged file is kept aside, and its edits then count as manual ones; one that can't be opened stops the run
-        self.data = read_json(path, {})
+        self.data = read_json(path, {}, warn)
         self._compared = {e["file"].lower() for e in self.data.values() if e.get("version")}
 
     def add(self, root, dng, score, version=""):

@@ -7,11 +7,52 @@ their own. Needs darktable 5.8 or later.
 INSTALL
 Unzip the whole mcp-processes folder anywhere. It has its own Python.
 
-USE
+If you update with git pull from a version before 2.4.0, also replace the
+mcp-processes\python folder once with the one from the latest zip. The older one can't
+show the window. Everything else goes on working with it.
+
+TWO WAYS TO USE IT
+- With --gui TRUE a window opens, with every option and the photos they choose. See
+  THE WINDOW.
+- Without it, everything happens on the command line. See THE COMMAND LINE.
+Both choose the same photos, make the same edits and write the same report.
+
+THE WINDOW
+   python\python.exe match-dng-to-jpg\match-dng-to-jpg.py --gui TRUE
+Other options are filled in when you give them, and win over what the window
+remembers. An option left at its default counts as not given. --preview does nothing
+here: photos are matched only when you click Start matching.
+- Top: the working folder, darktable-mcp.exe and the graphics card.
+- Left: which photos (folder, subfolders, dates, maximum, matched before) and how to
+  match them (looks, versions to compare, edits made by hand).
+- Right: every DNG in the folder. Checked photos will be matched, and the others say why
+  not. The list follows each change on the left right away. The line above it tells
+  how long the checked photos would take.
+- Bottom: "Current processing" shows the photo and the step it is at, and the output.
+  "Report" shows the report as a table (see THE REPORT).
+Check or uncheck a photo by clicking its box, or press Space for all selected ones.
+What you check yourself wins over the options on the left, also when you change
+those, until you click "Undo my checks" or close the window. A photo without a JPG
+can't be checked.
+Double-click a photo to open its JPG. F5 looks at the folder again. In the tables,
+click a heading to sort. Right-click a heading of the report to filter by that column.
+- Start matching: if checked photos have edits made by hand, it asks before it starts.
+- Stop: finishes and saves the photo it is working on, then stops. Click it again
+  ("Stop now") to end at once, without saving that photo.
+- Clean up looks: shows what it would do to each photo, and does it once you agree (see
+  COMPARING LOOKS). It goes by the folder and options on the left, not by the check
+  boxes.
+The window remembers its options, size and tables in the working folder. If you start
+it without --working-folder-path, enter the folder at the top. It then loads what it
+remembers there. Give the option in your script launcher to skip that.
+Only one window can be open for a working folder. Starting a second one hands its
+options to the first.
+
+THE COMMAND LINE
 1. Run match-dng-to-jpg.py with your paths, from a script launcher or a Command
-   Prompt. No path is built in or remembered. This shows a preview: what would
-   happen to each photo, and nothing is changed. In a Command Prompt opened in the
-   mcp-processes folder:
+   Prompt. No path is built in, and the command line remembers none. This shows a
+   preview: what would happen to each photo, and nothing is changed. In a Command
+   Prompt opened in the mcp-processes folder:
 
    python\python.exe match-dng-to-jpg\match-dng-to-jpg.py ^
      --photo-folder-path "D:\Photos\2026-12" ^
@@ -31,6 +72,8 @@ Try it on a copy of a few photos first. Don't have the same photos open in
 darktable while it runs.
 
 OPTIONS (--help lists them too)
+  --gui                        TRUE: open the window (see THE WINDOW)
+                               FALSE (the default): use the command line
   --preview                    TRUE (the default): only list what would happen
                                FALSE: edit the photos
   --working-folder-path        needed: the folder for everything it writes
@@ -61,6 +104,8 @@ OPTIONS (--help lists them too)
 OPTIONS THAT CONFLICT
 Options that don't go together don't stop the run. One wins, the others are ignored,
 and the output says which:
+- --gui TRUE wins over --preview. With --clean-up-looks TRUE, the window opens with
+  the cleanup's list.
 - --preview TRUE wins over everything: nothing is changed.
 - --clean-up-looks TRUE wins over the options for matching: --compare-looks, --light,
   --color, --detail, --redo-matched and --replace-existing-edits.
@@ -188,6 +233,8 @@ WHAT IT WRITES
     xmp-backups\                   every sidecar as it was before being replaced
     Match DNG to JPG report.csv    every photo Match worked on, for Excel. Each run
                                    adds its lines at the end (see THE REPORT)
+    match-dng-to-jpg.ini           what the window remembers
+    match-dng-to-jpg.lock          there while the window is open
     log.txt, darktable.log,        logs
     darktable-gpu.log
     graphics-card\                 what darktable prepared for the graphics card. It
