@@ -1,4 +1,5 @@
 """Rendering on the graphics card, and doing without it when it can't be trusted. No darktable needed."""
+import csv
 import importlib
 import importlib.util
 import io
@@ -145,6 +146,37 @@ def test_an_edit_that_looks_different_on_the_cpu_is_matched_again(app, monkeypat
     assert app.pos == 0 and not app.current()[1].copies.large[0].gpu_name
     with pytest.raises(server.NotTheSame):       # now it isn't the card's fault
         app.save_photo()
+
+
+def test_report_tells_the_seconds_each_photo_took(app, monkeypatch):
+    """Matching and saving, both times when the photo is matched again, but not the wait in between."""
+    server, clock, saves = sys.modules["server"], [0.0], []
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+
+    def takes(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(server.matcher.Match, "run", lambda m: takes(100))
+
+    def write_sidecar(a, dng, m):
+        takes(20)
+        saves.append(dng)
+        if len(saves) == 1:
+            raise server.NotTheSame("the saved edit didn't look the same")
+        return "Edits", 11
+    monkeypatch.setattr(server, "write_sidecar", write_sidecar)
+    monkeypatch.setattr(server.sidecar, "signature", lambda root: "")
+    monkeypatch.setattr(server.sidecar.ET, "parse", lambda path: server.sidecar.ET.ElementTree())
+    old = app.report_file.path                     # a report from before there was such a column
+    with open(old, "w", encoding="utf-8-sig", newline="") as fh:
+        csv.writer(fh).writerows([["Run", "Folder", "Photo", "Note"], ["1", "f", "old.dng", "mine"]])
+    for _ in range(2):
+        app.next_photo()
+        takes(1000)
+        app.save_photo()
+    with open(old, encoding="utf-8-sig", newline="") as fh:
+        lines = list(csv.DictReader(fh))
+    assert [(x["Photo"], x["Result"], x["Seconds"], x["Note"]) for x in lines] == [
+        ("old.dng", "", "", "mine"), ("PXL_1.RAW-02.ORIGINAL.dng", "Saved", "240", "")]
 
 
 @pytest.mark.parametrize("use_ai, use_gpu, expected", [("FALSE", "TRUE", True), ("FALSE", "FALSE", False), ("TRUE", "TRUE", False)])

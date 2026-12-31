@@ -157,6 +157,9 @@ open in Excel during a run, the new lines wait in "Match DNG to JPG report
 - Look: the looks added. All the numbers tell the match without them.
 - ISO, Exposure set, Denoise set: a high ISO or exposure with no denoise is worth
   a look at 100% for noise.
+- Seconds: how long Match worked on the photo, saving included. The first photo of a
+  run also has darktable's start in it. The AI's own time isn't counted. A report
+  from before 1.7.0 gets this column at its right end.
 - Changes by the AI: with the differences, shows whether the AI improved the match.
 
 THE MASKS

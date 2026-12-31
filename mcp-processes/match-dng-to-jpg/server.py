@@ -1,6 +1,8 @@
 """MCP server that matches Pixel DNGs to their JPGs with darktable. Standard input/output, one JSON message per line."""
 import base64
+import collections
 import concurrent.futures as cf
+import contextlib
 import glob
 import importlib
 import json
@@ -43,10 +45,11 @@ WORST, BRIGHTNESS, SHADOWS, MIDTONES, HIGHLIGHTS = ("Difference, worst 5%", "Bri
                                                     "Highlights brightness")
 GREEN_RED, BLUE_YELLOW, COLORFUL = "Green to red", "Blue to yellow", "Colorfulness"
 FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE = "Framing", "Fine sharpness %", "ISO", "Exposure set", "Denoise set"
-MASKED, LOOK = "Masked areas", "Look"
+MASKED, LOOK, SECONDS = "Masked areas", "Look", "Seconds"
 NAME, NOTE = "Edit name", "Note"
 COLUMNS = (RUN, PHOTO, FOLDER, TAKEN, RESULT, CHECK, LIGHTEN, DARKEN, BEFORE, AUTOMATIC, FINAL, WORST, CHANGES, BRIGHTNESS, SHADOWS,
-           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, LOOK, NAME, NOTE)
+           MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, LOOK, SECONDS, NAME,
+           NOTE)
 ACCEPTABLE = 5       # an average difference above this is worth a look
 SAME = 0.5           # up to this average difference, two renders are the same picture
 SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
@@ -72,7 +75,7 @@ class App:
         self.ledger = sidecar.Ledger(os.path.join(data, "edited-by-this-tool.json"))
         self.large, self.small, self.queue, self.pos = [], [], [], -1
         self.allowed = {}
-        self.jobs = {}
+        self.jobs, self.seconds = {}, collections.Counter()    # both by position in the queue
         self.pool = cf.ThreadPoolExecutor(1)
         self.stopping = False
         self.failed = 0
@@ -142,7 +145,7 @@ class App:
     def start_folder(self):
         for j in self.jobs.values():
             j["cancel"] = True
-        self.jobs = {}
+        self.jobs, self.seconds = {}, collections.Counter()
         self.allowed = {}
         self.result = {"saved": [], "skipped": []}
         sel = selection.Selection(self.folder, self.ledger, **self.choices)
@@ -162,12 +165,22 @@ class App:
                 "next_step": ("Call ask_permission once, then next_photo." if self.blocked else
                               "Call next_photo." if self.queue else "Nothing to do. Tell the user.")}
 
+    @contextlib.contextmanager
+    def timed(self, i):
+        """Count how long something takes as time spent on photo i."""
+        seconds, start = self.seconds, time.monotonic()
+        try:
+            yield
+        finally:
+            seconds[i] += time.monotonic() - start
+
     def note_result(self, result, m=None, note="", name="", dng=""):
         """Add what happened to a photo (the current one, unless dng is given) to the report."""
+        seconds = "" if dng else round(self.seconds[self.pos]) or ""     # blank when it wasn't worked on
         dng = dng or self.queue[self.pos][0]
         taken, iso = selection.exif(dng)
         cells = {RUN: self.run, PHOTO: os.path.basename(dng), FOLDER: os.path.dirname(dng), TAKEN: taken, ISO: iso, RESULT: result, NOTE: note,
-                 NAME: name}
+                 NAME: name, SECONDS: seconds}
         if m:
             why = []
             if m.score["average"] > ACCEPTABLE:
@@ -259,7 +272,11 @@ class App:
                 self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']}, fine sharpness {m.sharpness}% of the JPG, "
                          f"{sum(len(e) for _, _, e, _ in m.layers)} masked areas, in {time.time() - t:.0f}s")
                 return m
-            j["future"] = self.pool.submit(work)
+
+            def timed_work():
+                with self.timed(i):
+                    return work()
+            j["future"] = self.pool.submit(timed_work)
         return self.jobs[i]
 
     def current(self):
@@ -337,14 +354,16 @@ class App:
                 m.values = old
                 raise ValueError(f"{k} must be a number from {lo} to {hi}")
         try:
-            m.review()
+            with self.timed(self.pos):
+                m.review()
         except Exception:
             m.values = old
             raise
         if m.score["average"] > score + 0.25:
             worse = m.score["average"]
             m.values = old
-            m.review()
+            with self.timed(self.pos):
+                m.review()
             d, pic = self.report(m)
             d["result"] = f"Undone: that made the match worse ({score} to {worse})."
             return d, pic
@@ -364,7 +383,8 @@ class App:
             self.note_result("Skipped", m, f"the XMP file changed while this was running ({why})")
             return {"result": f"Not saved: the sidecar changed while this was running ({why}).", "next_step": "Call next_photo."}
         try:
-            name, defaults = write_sidecar(self, dng, m)
+            with self.timed(self.pos):
+                name, defaults = write_sidecar(self, dng, m)
         except NotTheSame as e:
             if not self.gpu:
                 self.note_result("Failed", m, f"not saved: {e}")
@@ -376,7 +396,8 @@ class App:
             self.note_result("Failed", m, f"not saved: {e}")
             raise
         self.ledger.add(sidecar.signature(sidecar.ET.parse(sidecar.path_for(dng)).getroot()), dng, m.score["average"])
-        self.log(f"saved {sidecar.path_for(dng)} as \"{name}\"; history steps 1-{defaults} are darktable's defaults")
+        self.log(f"saved {sidecar.path_for(dng)} as \"{name}\"; history steps 1-{defaults} are darktable's defaults; "
+                 f"{self.seconds[self.pos]:.0f}s in all")
         self.mark("saved")
         self.note_result("Saved", m, name=name)
         if self.pos + 1 < len(self.queue):

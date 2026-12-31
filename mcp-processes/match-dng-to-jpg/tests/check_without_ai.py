@@ -29,6 +29,7 @@ assert [(n, rows[n]["Result"]) for n in rows] == [("1", "Saved"), ("2", "Skipped
 print("areas:", rows["3"]["Areas to lighten"], "|", rows["3"]["Areas to darken"], "|", rows["1"]["Areas to lighten"], "|", rows["1"]["Areas to darken"])
 left = [float(x.split()[-2]) for x in rows["3"]["Areas to lighten"].split("; ") if x]   # soft masks leave a little of a hard edge
 assert int(rows["3"]["Masked areas"]) >= 1 and max(left, default=0) <= 0.2, rows["3"]    # about 0.5 EV without masks
+assert all(int(rows[n]["Seconds"]) > 0 for n in "123"), rows
 assert rows["3"]["Exposure set"] and rows["3"]["Midtones brightness"], rows["3"]
 xmp = lambda n: open(os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng.xmp"), encoding="utf-8").read()
 assert "JPG match lighten" in xmp(3) and 'mask_type="32"' in xmp(3)
