@@ -2119,7 +2119,8 @@ class WindowLock:
     def hand_over(self, message: dict) -> bool:
         """From a second launch: send message to the open window. Whether it was received."""
         try:
-            with open(self.path, "rb") as fh:
+            # unbuffered: a buffered read asks for more than these bytes, and Windows refuses one that meets the lock
+            with open(self.path, "rb", buffering=0) as fh:
                 port, token = fh.read(self.LOCK_OFFSET).split()[:2]
                 port, message = int(port), dict(message, token=token.decode("ascii"))
         except (OSError, ValueError):

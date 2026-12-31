@@ -502,6 +502,7 @@ def test_a_second_launch_goes_to_the_open_window(desk, monkeypatch):
 
     def mainloop(app):
         """While the first window is open, launch again."""
+        assert not desk.apps, "the second launch opened a window of its own"
         desk.apps.append(app)
         wait(app)
         assert window.open_window(desk.args(maximum_photos=1)) == 0
