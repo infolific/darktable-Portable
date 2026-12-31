@@ -4,8 +4,6 @@ python/
 # what a process writes, should its working folder be in here
 tmp/
 xmp-backups/
-mcp.json
-agent-session.json
 edited-by-this-tool*.json
 log.txt
 *.log

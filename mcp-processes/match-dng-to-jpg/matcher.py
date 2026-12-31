@@ -54,13 +54,11 @@ P = {
     "capture_sharpening": ("demosaic", "cs_enabled", 0, 1, 0, 1),
 }
 TONE = [k for k in P if not k.startswith(("detail_", "sharpen_")) and k not in ("denoise", "capture_sharpening")]
-# the color equalizer: hue in degrees, saturation and brightness as factors, each of eight colors. Left to the fit: the AI
-# neither sees nor changes them.
+# the color equalizer: hue in degrees, saturation and brightness as factors, each of eight colors
 COLORS = {f"{color}_{what}": ("colorequal", f"{field}_{color}", start, step, low, high)
           for color in ("red", "orange", "yellow", "green", "cyan", "blue", "lavender", "magenta")
           for what, field, start, step, low, high in (("hue", "hue", 0, 4, -25, 25), ("saturation", "sat", 1, 0.08, 0.5, 1.5),
                                                       ("brightness", "bright", 1, 0.08, 0.5, 1.5))}
-ADJUSTABLE = tuple(P)
 P.update(COLORS)
 EVERY = [*TONE, *COLORS]
 # only looks.py moves these
@@ -83,12 +81,8 @@ def within(slider, value):
     return float(np.clip(value, *P[slider][4:6]))
 
 
-class Cancelled(Exception):
-    pass
-
-
 class Match:
-    def __init__(self, copies, jpg_image, cancelled=lambda: False, progress=lambda s: None):
+    def __init__(self, copies, jpg_image):
         """copies is a Copies: the photo at full size, a small copy of it for quick renders, and both with masks."""
         self.copies = copies
         self.photo, self.quick = copies.photo, copies.quick
@@ -96,13 +90,9 @@ class Match:
         self.layers = []                         # the masked exposures, for xmp_masks.add_exposures
         self.jpg_full = jpg_image
         self.box = (0, 0, *jpg_image.size)       # the part of the JPG that shows what the DNG shows, in its pixels
-        self.cancelled = cancelled
-        self.progress = progress
         self.geometry = []
         self.slopes = {}                         # how each slider changes the residuals
-        self.warnings = []
         self._blob = self._eq = self.sharpness = None
-        self.automatic, self.changes = None, 0   # the score before the agent's changes, and how many it made
         f = photo.fields
         if "agx" not in f:
             raise RuntimeError("darktable didn't apply AgX to this file, so it may not be a raw DNG")
@@ -195,13 +185,8 @@ class Match:
         """Quick renders at several settings, for what doesn't need the whole DNG."""
         return self.quick.render_many([self.stack(v) for v in settings], FIT_SIZE)
 
-    def _check(self):
-        if self.cancelled():
-            raise Cancelled()
-
     # ---- framing
     def align(self):
-        self.progress("lining up the framing")
         full = self.photo.render([], 760)
         self.before = full
         j = self.jpg_full.copy()
@@ -231,8 +216,7 @@ class Match:
                     break
         self._frame(geo, l, t, r, b)
         if self.similarity < 0.5:
-            self.warnings.append("The DNG and JPG don't line up well. They may be different frames or crops, so check the framing.")
-            return
+            return      # two different pictures, or crops
         # the same again from many small pieces of a bigger render, to a fraction of a pixel of the full size
         image = crop = None
         for _ in range(3):
@@ -304,9 +288,7 @@ class Match:
             self._aim(v)
             tries = [dict(v, exposure=float(np.clip(v["exposure"] + d, -4, 6))) for d in (-2, -1, 0, 1, 2, 3)]
             v = min(zip(self._residuals(tries), tries), key=lambda t: float((t[0] ** 2).sum()))[1]
-        for n, (rounds, times, sliders) in enumerate(passes):
-            self._check()
-            self.progress(f"matching brightness and color, pass {n + 1} of {len(passes)}")
+        for rounds, times, sliders in passes:
             self._aim(v)
             v = self._descend(v, rounds, times, sliders)
         self.values.update(v)
@@ -324,7 +306,6 @@ class Match:
         cost, lam = float((r ** 2).sum()), 0.3
         self._measure(v, r, [k for k in sliders if k not in self.slopes])
         for _ in range(rounds):
-            self._check()
             J = np.stack([self.slopes[k] for k in sliders], 1)
             old = cost
             A, g = J.T @ J, J.T @ r
@@ -356,8 +337,6 @@ class Match:
         """Lighten and darken the areas that sliders for the whole picture can't match, through soft masks."""
         if self.similarity < 0.5 or any(e["operation"] != "crop" for e in self.geometry):
             return      # another picture; or masks would move with a rotation or lens correction, which areas.Sensor can't tell
-        self._check()
-        self.progress("masking areas that are too light or too dark")
         v = self.values
         before = self._aim(v)
         tries = [dict(v, exposure=v["exposure"] + e) for e in areas.EXPOSURES]
@@ -365,7 +344,7 @@ class Match:
         ev, reacts = areas.needed(light + self.offset[0][..., 0], self.want[0][..., 0])
         try:
             sensor = self.copies.sensor()
-            ellipses, sign = areas.choose(ev, reacts, sensor, self.crop, check=self._check)
+            ellipses, sign = areas.choose(ev, reacts, sensor, self.crop)
             if not len(ellipses):
                 return
             layers = areas.layers(ellipses, sign, sensor)
@@ -375,7 +354,7 @@ class Match:
             self.copies.log(f"no masks: {e}")
             return
         # a darktable that reads the masks some other way than this one would make the match worse, not better
-        old, new = (imaging.difference(i, self.jpg_big)[0]["average"] for i in (before, after))
+        old, new = (imaging.difference(i, self.jpg_big)["average"] for i in (before, after))
         if new > old - 0.02:
             self.copies.log(f"no masks: they would change the difference from {old} to {new}")
             return
@@ -383,8 +362,6 @@ class Match:
 
     # ---- sharpness and noise, judged on 100% crops
     def detail(self):
-        self._check()
-        self.progress("matching sharpness and noise")
         base = self.photo.render(self.stack(), 1100)
         t = self.target(base.shape)
         want = imaging.bands(t)
@@ -401,8 +378,8 @@ class Match:
         size = 640
         if min(self.box[2] - self.box[0], self.box[3] - self.box[1]) > size * 1.2:
             v = self._sharpen(v, size)
-        t_diff = lambda c: imaging.difference(self.photo.render(self.stack(c), 1100), t)[0]["average"]
-        old = imaging.difference(base, t)[0]["average"]
+        t_diff = lambda c: imaging.difference(self.photo.render(self.stack(c), 1100), t)["average"]
+        old = imaging.difference(base, t)["average"]
         for c in (v, plain):
             if t_diff(c) <= old + 0.6:
                 self.values = c
@@ -428,7 +405,6 @@ class Match:
 
         def solve(v, rounds=5):
             for _ in range(rounds):
-                self._check()
                 have = np.mean([np.log(imaging.edges(self._spot(v, *p, size))) for p in busy], 0)
                 miss = want - have
                 if abs(miss[0]) < 0.04 and abs(miss[1]) < 0.05:
@@ -469,12 +445,10 @@ class Match:
 
     def run(self):
         self.align()
-        self._check()
         self.fit()
         self.mask()
         self.detail()
         self.fit(((4, 1, EVERY),), search=False)      # masks and sharpening moved the colors a little
-        self.auto = dict(self.values)
         self.review()
         # what a stop of exposure does to each area, so that a leftover difference can be told as an exposure to mask in
         step = 0.5 if self.values["exposure"] + 0.5 <= P["exposure"][5] else -0.5
@@ -488,12 +462,11 @@ class Match:
         return {name: round(float(np.clip(e, -2, 2)), 2) for name, o, e in zip(imaging.AREAS, off, ev) if abs(o) >= AREA_OFF}
 
     def review(self):
+        """Compare the finished match, and the DNG as it was, with the JPG."""
         self.image = self.whole(self.values)
         t = self.target(self.image.shape)
         self.jpg_view = t
-        self.score, _ = imaging.difference(self.image, t)
+        self.score = imaging.difference(self.image, t)
         self.zones = imaging.zones(self.image, t)
-        if not hasattr(self, "score_before"):
-            b = self.plain.render(self.geometry, max(self.image.shape[:2]))
-            self.score_before = imaging.difference(b, self.target(b.shape))[0]
-        return self.score
+        b = self.plain.render(self.geometry, max(self.image.shape[:2]))
+        self.score_before = imaging.difference(b, self.target(b.shape))

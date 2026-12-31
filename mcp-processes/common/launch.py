@@ -38,8 +38,8 @@ def check_quotes(parser, option: str, value):
 
 
 def python_for(modules) -> str:
-    """The Python a process's server runs with: the one in the package, else the one running now, if it has the
-    modules the server needs (import names)."""
+    """The Python a process's own work runs with: the one in the package, else the one running now, if it has the
+    modules it needs (import names)."""
     if os.path.isfile(BUNDLED_PYTHON):
         return BUNDLED_PYTHON
     missing = [m for m in modules if importlib.util.find_spec(m) is None]

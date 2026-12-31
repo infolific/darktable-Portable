@@ -75,7 +75,7 @@ Without `--memory`, edits the AI makes are saved the way darktable saves its own
 
 ### Ready-made MCP processes
 
-[`mcp-processes/`](mcp-processes/README.md) holds jobs that an AI agent does with `darktable-mcp.exe`, each with its own launching script that takes every path as an option. The first, [`match-dng-to-jpg`](mcp-processes/match-dng-to-jpg/README.txt), makes Google Pixel DNGs look like the phone's JPGs, driven by KoboldCpp. They are a separate download from the darktable Portable zip: `mcp-processes.zip`, built by the "MCP processes" workflow on the [Actions page](../../actions).
+[`mcp-processes/`](mcp-processes/README.md) holds jobs done with `darktable-mcp.exe`, without an AI, each with its own launching script that takes every path as an option. The first, [`match-dng-to-jpg`](mcp-processes/match-dng-to-jpg/README.txt), makes Google Pixel DNGs look like the phone's JPGs. They are a separate download from the darktable Portable zip: `mcp-processes.zip`, built by the "MCP processes" workflow on the [Actions page](../../actions).
 
 ## Repository layout
 
@@ -83,7 +83,7 @@ Without `--memory`, edits the AI makes are saved the way darktable saves its own
 | --- | --- |
 | `launcher/` | `darktablePortable.c`, its resources, `darktablePortable.default.ini`, and `build-msvc.cmd` |
 | `packaging/` | Files copied into the zip: `README.txt`, the helper scripts, `darktable_portable.lua` |
-| `mcp-processes/` | Jobs for an AI agent using darktable's MCP server; its [README](mcp-processes/README.md) has the layout and how to add one |
+| `mcp-processes/` | Jobs done with darktable's MCP server; its [README](mcp-processes/README.md) has the layout and how to add one |
 | `scripts/package.ps1` | Downloads the official installer, checks its SHA-256 against GitHub's record, installs it silently into the package and zips it |
 | `scripts/*-tests.ps1`, `smoke-test.ps1` | Tests run by CI; the smoke test starts darktable and checks nothing is written outside the folder |
 | `.github/workflows/build.yml` | Builds, tests, packages and smoke-tests on Windows; publishes a release for `v*` tags |

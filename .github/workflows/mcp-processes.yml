@@ -26,8 +26,7 @@ jobs:
         run: |
           pip download scikit-image==0.26.0 --no-deps -d ski -q
           python -m zipfile -e (Get-Item ski/*.whl).FullName ski/x
-          git clone -q --depth 1 https://github.com/LostRuins/koboldcpp.git
-          ./mcp-processes/match-dng-to-jpg/tests/windows.ps1 -Zip (Resolve-Path mcp-processes.zip) -Photos (Resolve-Path ski/x/skimage/data) -Kobold (Resolve-Path koboldcpp)
+          ./mcp-processes/match-dng-to-jpg/tests/windows.ps1 -Zip (Resolve-Path mcp-processes.zip) -Photos (Resolve-Path ski/x/skimage/data)
       # one plain zip to download, not a zip inside GitHub's artifact zip
       - uses: actions/upload-artifact@v7
         with:

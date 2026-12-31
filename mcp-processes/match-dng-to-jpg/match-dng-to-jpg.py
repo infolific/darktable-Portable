@@ -3,21 +3,19 @@
 Match DNG to JPG
 ================
 
-The launching script: makes Google Pixel DNGs look like the phone's JPGs with darktable. It has three ways to run:
+The launching script: makes Google Pixel DNGs look like the phone's JPGs with darktable. It has two ways to run:
 
   * a preview (the default), which lists what would happen to each photo and changes nothing;
-  * --preview FALSE, with the KoboldCpp agent: it writes KoboldCpp's settings files to the working folder and starts
-    KoboldCpp, which starts server.py, the MCP server that does the matching. The AI looks at each match before saving;
-  * --preview FALSE --use-ai FALSE: server.py matches and saves the photos on its own.
+  * --preview FALSE, which starts editor.py to match the photos and save the edits.
 
 Requirements
-  darktable 5.8 or later, and KoboldCpp to use the AI. Python 3.8+ for this script. The server needs NumPy and Pillow; the packaged
-  zip has a Python with both, which is used when it is there.
+  darktable 5.8 or later. Python 3.8+ for this script. The editing needs NumPy and Pillow; the packaged zip has a Python
+  with both, which is used when it is there.
 
 Usage
   python match-dng-to-jpg.py --photo-folder-path FOLDER --working-folder-path FOLDER [options]
-  python match-dng-to-jpg.py --preview FALSE --koboldcpp-file-path FILE --model-file-path FILE --vision-model-file-path FILE
-      --darktable-mcp-file-path FILE --photo-folder-path FOLDER --working-folder-path FOLDER [options]
+  python match-dng-to-jpg.py --preview FALSE --photo-folder-path FOLDER --working-folder-path FOLDER
+      --darktable-mcp-file-path FILE [options]
 
   --help lists every option. No path is built in, guessed or remembered: a run names the ones it still needs.
 
@@ -33,7 +31,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
-import koboldcpp  # noqa: E402
 import selection  # noqa: E402
 import sidecar  # noqa: E402
 from app_base import (ArgumentParser, DataFileLocked, EXIT_OK, fail, note, number, say,  # noqa: E402
@@ -42,29 +39,9 @@ from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.7.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
-APP_UPDATED = "2026-12-30"    # the date of this version
+APP_VERSION = "2.0.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_UPDATED = "2026-12-31"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
-
-# server.py's tools, named here too because this script may run in a Python without the modules the server needs
-TOOL_NAMES = ("start_folder", "ask_permission", "next_photo", "adjust_photo", "save_photo", "skip_photo")
-
-PROMPT = """You match Google Pixel DNG photos to the JPGs the phone made, using the MCP tools. darktable does the developing.
-
-Workflow:
-1. When the user says start, or anything like it, call start_folder. The user already chose the photo folder, the dates, how many photos, and whether to include subfolders or redo matched photos, when launching. To change any of that they must close this and launch it again, so don't ask for a folder.
-2. If it reports photos that need permission, call ask_permission once. The user answers in a window. Never claim permission yourself.
-3. Call next_photo. If it says still working, call it again. Matching takes a minute or more per photo.
-4. Look at the picture: target JPG on the left, DNG in the middle, difference map on the right. Read the numbers too.
-   Negative brightness means the DNG is too dark, positive too bright. An average difference under 3 is close, under 5 is acceptable.
-5. The automatic match is usually right, so normally call save_photo at once. Only if you clearly see a remaining difference, call adjust_photo with small steps, at most 3 times.
-   Fine sharpness was measured at full size and can't be judged from the picture, so leave the sharpen_, detail_ and denoise settings alone.
-6. Call save_photo, then next_photo, and repeat until it says finished. Don't stop to ask between photos.
-7. If a warning says the framing doesn't line up and the pictures show different scenes, call skip_photo.
-8. At the end, give a short summary: saved, skipped and why.
-
-Never say a photo was saved unless save_photo said so."""
-
 
 # >>> copied from shared/branding.py block branding
 BRAND_NAME = "infolific.com"
@@ -169,34 +146,11 @@ def make_parser() -> ArgumentParser:
                         help="a look to add once the photo matches its JPG\n"
                              "crisp: sharper than the JPG, with more local contrast. Brings out noise too\n"
                              "soft: gentler fine detail, for people")
-    parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
-                        help="TRUE: the AI looks at each match before saving it, and can adjust it\n"
-                             "FALSE: save each match as measured, without KoboldCpp or a model. Photos whose framing "
-                             "doesn't fit their JPG are skipped")
     parser.add_argument("--use-gpu", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
-                        help="only without the AI, which needs the graphics card for itself\n"
-                             "TRUE: darktable uses the graphics card for large renders, once it has shown that it gives "
+                        help="TRUE: darktable uses the graphics card for large renders, once it has shown that it gives "
                              "the same picture as the CPU\n"
                              "FALSE: the CPU does everything")
-    parser.add_argument("--start-koboldcpp", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
-                        help="with the AI, FALSE: only check the paths and write mcp.json and agent-session.json to "
-                             "the working folder")
-    parser.add_argument("--koboldcpp-file-path", metavar="FILE", help="needed to use the AI: koboldcpp.exe")
-    parser.add_argument("--model-file-path", metavar="FILE",
-                        help="needed to use the AI: the language model (.gguf). Its file name becomes part of each edit's name")
-    parser.add_argument("--vision-model-file-path", metavar="FILE",
-                        help="needed to use the AI: the model's vision part (mmproj-....gguf)")
-    parser.add_argument("--context-size", metavar="TOKENS", type=number(32768, 1048576, int), default=40960,
-                        help="KoboldCpp's context size. Lower it to 32768, the least the agent needs, if video memory "
-                             "runs out")
-    parser.add_argument("--port", metavar="PORT", type=number(1, 65535, int), default=5001,
-                        help="KoboldCpp's port on this computer")
     return parser
-
-
-def ai(args) -> bool:
-    """Whether the AI looks at the matches; a blank --use-ai is its default."""
-    return args.use_ai is not False
 
 
 def chosen_looks(args) -> list:
@@ -204,26 +158,24 @@ def chosen_looks(args) -> list:
     return [look for look in (args.light, args.color, args.detail) if look and look != "as the JPG"]
 
 
-def server_command(paths: dict, folder: str, args) -> list:
-    """The command that starts server.py. --name=VALUE, so a value can start with a hyphen."""
-    model_name = os.path.splitext(os.path.basename(paths["--model-file-path"]))[0] if ai(args) else "Match"
+def editor_command(paths: dict, folder: str, args) -> list:
+    """The command that starts editor.py. --name=VALUE, so a value can start with a hyphen."""
     options = {"--working-folder-path": folder, "--darktable-mcp-file-path": paths["--darktable-mcp-file-path"],
                "--photo-folder-path": paths["--photo-folder-path"],
                "--include-subfolders": "TRUE" if args.include_subfolders else "FALSE",
                "--redo-matched": "TRUE" if args.redo_matched else "FALSE",
                "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
                "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--light": args.light,
-               "--color": args.color, "--detail": args.detail, "--model-name": model_name,
-               "--use-ai": "TRUE" if ai(args) else "FALSE", "--use-gpu": "FALSE" if args.use_gpu is False else "TRUE"}
-    # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so without KoboldCpp in between, pass this script's encoding on
-    utf8 = "1" if ai(args) or (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
-    return ([python_for(("numpy", "PIL")), "-I", "-X", f"utf8={utf8}", os.path.join(HERE, "server.py")]
+               "--color": args.color, "--detail": args.detail,
+               "--use-gpu": "FALSE" if args.use_gpu is False else "TRUE"}
+    # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so pass this script's encoding on
+    utf8 = "1" if (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
+    return ([python_for(("numpy", "PIL")), "-I", "-X", f"utf8={utf8}", os.path.join(HERE, "editor.py")]
             + [f"{name}={value}" for name, value in options.items()])
 
 
 NEEDED = {"--working-folder-path": "new folder", "--photo-folder-path": "folder"}
 NEEDED_TO_EDIT = {"--darktable-mcp-file-path": "file"}
-NEEDED_FOR_AI = {"--koboldcpp-file-path": "file", "--model-file-path": "file", "--vision-model-file-path": "file"}
 
 
 def select(paths: dict, args) -> selection.Selection:
@@ -244,7 +196,7 @@ def show_preview(paths: dict, args, chosen: selection.Selection):
         warn(f"there is no folder at {paths['--working-folder-path']} yet, so earlier matches by this process can't be told "
              "from other edits")
     missing = []
-    for option in [*NEEDED_TO_EDIT, *(NEEDED_FOR_AI if ai(args) else ())]:
+    for option in NEEDED_TO_EDIT:
         path = getattr(args, option[2:].replace("-", "_"))
         if not path:
             missing.append(option)
@@ -256,14 +208,14 @@ def show_preview(paths: dict, args, chosen: selection.Selection):
 
 
 def main():
-    """Show the preview, or edit the photos with KoboldCpp or without it."""
+    """Show the preview, or edit the photos."""
     tolerant_output()
     parser = make_parser()
     args = parser.parse_args()
     if args.start_date and args.end_date and args.start_date > args.end_date:
         parser.error(f"--start-date {args.start_date} is after --end-date {args.end_date}")
     preview = args.preview is not False
-    needed = dict(NEEDED, **({} if preview else NEEDED_TO_EDIT), **(NEEDED_FOR_AI if ai(args) and not preview else {}))
+    needed = dict(NEEDED, **({} if preview else NEEDED_TO_EDIT))
     paths = checked_paths(parser, args, needed)
     chosen = select(paths, args)
     note(f"Photos:         {paths['--photo-folder-path']}")
@@ -286,23 +238,7 @@ def main():
         folder = setup_working_folder(paths["--working-folder-path"])
     except OSError as exc:
         parser.error(f"cannot use {args.working_folder_path} as the working folder ({exc})")
-    command = server_command(paths, folder, args)
-    if not ai(args):
-        sys.exit(subprocess.call(command, cwd=folder))
-    try:
-        settings = koboldcpp.write_settings(folder, APP_ID, command, PROMPT, TOOL_NAMES)
-    except OSError as exc:
-        fail(f"cannot write the settings files to {folder} ({exc})")
-    if args.start_koboldcpp is False:
-        note("The settings files are written. KoboldCpp was not started.")
-        sys.exit(EXIT_OK)
-    note("Starting KoboldCpp. When the agent is ready, type: Start")
-    code = koboldcpp.run(koboldcpp.command(paths["--koboldcpp-file-path"], paths["--model-file-path"],
-                                           paths["--vision-model-file-path"], args.context_size, args.port, settings),
-                         folder)
-    if code:
-        fail(f"KoboldCpp ended with exit code {code}")
-    sys.exit(EXIT_OK)
+    sys.exit(subprocess.call(editor_command(paths, folder, args), cwd=folder))
 
 
 if __name__ == "__main__":

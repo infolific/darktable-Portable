@@ -1,9 +1,11 @@
 """End-to-end test with a real darktable-mcp. Usage: check_rules.py <darktable-mcp> <folder with JPG/PNG photos: a b c>"""
-import hashlib, json, os, shutil, sys, tempfile, time
+import csv, hashlib, os, shutil, sys, tempfile, time
 import xml.etree.ElementTree as ET
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(H, ".."), os.path.join(H, "..", "..", "common"), H]
-import darktable, matcher, mkdng, server, sidecar
+import importlib
+import darktable, matcher, mkdng, sidecar
+editor = importlib.import_module("editor")
 from PIL import Image
 exe, src = sys.argv[1:3]
 T = tempfile.mkdtemp(prefix="match test é ")
@@ -35,28 +37,26 @@ data = os.path.join(T, "data")
 quick = matcher.Match.fit
 matcher.Match.fit = lambda self, passes=None, search=True: quick(self, ((1, 0, matcher.TONE),), search)
 if len(sys.argv) < 4: matcher.Match.detail = lambda self: None
-app = server.App(exe, data, 1, F)
+app = editor.App(exe, data, 1, F)
 L = app.ledger
+def counts(): return app.saved, app.skipped, app.failed
+def report(): return list(csv.DictReader(open(app.report_file.path, encoding="utf-8-sig", newline="")))
+meanwhile = []      # what someone else does while a photo is being matched
+whole_run = matcher.Match.run
+def run(self):
+    whole_run(self)
+    while meanwhile: meanwhile.pop()()
+matcher.Match.run = run
 check("classify", [sidecar.classify(x, L)[0] for x in (A, B, C, D)] == ["none", "default", "manual", "none"], [sidecar.classify(x, L)[0] for x in (A, B, C, D)])
-r = app.start_folder()
-check("scan", (r["ready_to_match"], r["need_permission_count"], r["dng_without_jpg_count"]) == (3, 1, 1))
-def step(fn, **k):
-    o = server.call(app, fn, k)["content"]; return json.loads(o[0]["text"]), o
-def nxt():
-    while True:
-        d, o = step("next_photo")
-        if "Still working" not in d.get("status", ""): return d, o
-d, o = nxt()
-check("first photo", d["difference_now"]["average"] < d["difference_before"], (d["difference_before"], d["difference_now"]["average"]))
-first_sharp = d.get("fine_sharpness_percent_of_jpg") or 0
-check("picture size", len(o[1]["data"]) < 400000, len(o[1]["data"]))
-try: step("adjust_photo", changes={"filmicrgb.contrast": 1}); check("other modules refused", False)
-except ValueError: check("other modules refused", True)
-a, _ = step("adjust_photo", changes={"exposure": -3}); check("bad change undone", "Undone" in a["result"], a["result"])
-check("nothing written before saving", not os.path.exists(A + ".xmp"))
-print(step("save_photo")[0])
-d, _ = nxt(); print(step("save_photo")[0]); d, _ = nxt(); print(step("save_photo")[0]); d, _ = nxt()
-check("finished", d.get("finished") and d["saved"] == 3, d)
+app.scan(); check("scan", (len(app.queue), len(app.blocked)) == (3, 1))
+try: darktable.Photo([darktable.Server(exe, os.path.join(T, "other"), open(os.devnull, "wb"))], A, matcher.ALLOWED).render([{"operation": "filmicrgb", "params": {"contrast": 1}}], 64); check("other modules refused", False)
+except darktable.DarktableError: check("other modules refused", True)
+asked = []
+editor.ask_person = lambda *a: bool(asked.append(a))      # No
+meanwhile.append(lambda: check("nothing written before saving", not os.path.exists(A + ".xmp")))
+check("first run", app.run() == 0 and counts() == (3, 0, 0) and len(asked) == 1, counts())
+first = report()[1]; check("report", [x["Result"] for x in report()] == ["Left alone: edited before"] + ["Saved"] * 3, first)
+check("first photo", float(first["Difference, final"]) < float(first["Difference before"]), (first["Difference before"], first["Difference, final"]))
 now = {f: sha(os.path.join(F, f)) for f in os.listdir(F)}
 changed = sorted(f for f in now if snap.get(f) != now[f]); 
 check("only 3 sidecars changed", changed == sorted(os.path.basename(x) + ".xmp" for x in (A, B, D)), changed)
@@ -67,27 +67,29 @@ used = {li.get(sidecar.DT + "operation") for li in ET.parse(A + ".xmp").getroot(
 ops = lambda p: [li.get(sidecar.DT + "operation") for li in ET.parse(p).getroot().iter(sidecar.RDF + "li") if li.get(sidecar.DT + "operation")]
 hist = ops(A + ".xmp"); n = hist.index("gamma"); print("history:", hist)
 check("defaults come first", len(hist) > len(set(hist)) and set(hist[:len(set(hist)) - 2]) >= {"rawprepare", "colorin", "colorout", "gamma"})
-if len(sys.argv) > 3: check("fine sharpening saved and measured", "atrous" in hist and 80 <= (d.get("fine_sharpness_percent_of_jpg") or first_sharp) <= 125, first_sharp)
+if len(sys.argv) > 3: check("fine sharpening saved and measured", "atrous" in hist and 80 <= float(first["Fine sharpness %"] or 0) <= 125, first["Fine sharpness %"])
 print("modules in history:", sorted(used)); check("no other tone mapper", not used & {"sigmoid", "filmicrgb"})
 edit(D, [{"operation": "exposure", "params": {"exposure": 1}}])
 name = ET.parse(D + ".xmp").getroot().find(".//" + sidecar.RDF + "Description").get(sidecar.DT + "version_name")
-check("darktable keeps the edit's name", (name or "").startswith("AI Edits 20"), name)
+check("darktable keeps the edit's name", (name or "").startswith("Match Edits 20"), name)
 check("later manual edit detected", sidecar.classify(D, L)[0] == "manual")
-r = app.start_folder(); check("rescan", (r["ready_to_match"], r["already_matched_by_this_tool"], r["need_permission_count"]) == (0, 2, 2))
-before = sha(C + ".xmp"); server.ask_person = lambda *a: False; app.ask_permission()
-check("No means untouched", nxt()[0].get("finished") and sha(C + ".xmp") == before)
-app.start_folder(); server.ask_person = lambda *a: True; print(app.ask_permission()); nxt(); print(step("save_photo")[0])
+app.scan(); check("rescan", (len(app.queue), len(app.blocked)) == (0, 2))      # C and D
+before = sha(C + ".xmp"); app.run()
+check("No means untouched", counts() == (3, 0, 0) and sha(C + ".xmp") == before)
+s = []
+def edit_d(): edit(D, [{"operation": "exposure", "params": {"exposure": .5}}]); s.append(sha(D + ".xmp"))
+editor.ask_person = lambda *a: True; meanwhile.append(edit_d); app.run()      # while C is matched, which comes first
 check("Yes starts fresh", sidecar.classify(C, L)[0] == "tool" and sha(C + ".xmp") != before)
 check("backup kept", any(sha(os.path.join(data, "xmp-backups", f)) == before for f in os.listdir(os.path.join(data, "xmp-backups"))))
-nxt(); edit(D, [{"operation": "exposure", "params": {"exposure": .5}}]); s = sha(D + ".xmp"); step("save_photo")
-check("edit made meanwhile is protected", sha(D + ".xmp") == s)
-edit(C, [{"operation": "exposure", "params": {"exposure": 1}}]); before = sha(C + ".xmp")
+check("an edit made after the Yes is protected", counts() == (4, 1, 0) and sha(D + ".xmp") == s[-1], counts())
+edit(C, [{"operation": "exposure", "params": {"exposure": 1}}]); before = sha(C + ".xmp"); os.remove(A + ".xmp")
+def edit_a(): edit(A, [{"operation": "exposure", "params": {"exposure": .7}}]); s.append(sha(A + ".xmp"))
 def never(*a): raise AssertionError("asked, though the command line said yes")
-server.ask_person = never; app.choices["replace"] = True
-r = app.start_folder(); check("--replace-existing-edits asks nothing", (r["ready_to_match"], r["need_permission_count"]) == (2, 0), r["next_step"])
-nxt(); step("save_photo"); check("--replace-existing-edits replaces", sidecar.classify(C, L)[0] == "tool" and sha(C + ".xmp") != before)
+editor.ask_person = never; app.choices["replace"] = True
+app.scan(); check("--replace-existing-edits asks nothing", (len(app.queue), len(app.blocked)) == (3, 0))
+meanwhile.append(edit_a); app.run()       # while A itself is matched
+check("--replace-existing-edits replaces", all(sidecar.classify(x, L)[0] == "tool" for x in (C, D)) and sha(C + ".xmp") != before)
 check("and backs up", any(sha(os.path.join(data, "xmp-backups", f)) == before for f in os.listdir(os.path.join(data, "xmp-backups"))))
-edit(D, [{"operation": "exposure", "params": {"exposure": .7}}]); s = sha(D + ".xmp"); r, _ = nxt()
-check("but not an edit made after the scan", "Skipped" in r.get("result", "") and sha(D + ".xmp") == s, r)
+check("but not an edit made while that photo is matched", counts() == (6, 2, 0) and sha(A + ".xmp") == s[-1], counts())
 app.close(); check("temporary library removed", not os.path.exists(app.temp))
 shutil.rmtree(T, ignore_errors=True); print("ALL PASS" if ok else "SOME FAILED"); sys.exit(not ok)

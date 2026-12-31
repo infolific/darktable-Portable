@@ -97,9 +97,9 @@ def _improve(error, p, only, rounds):
     return p, cost
 
 
-def choose(ev, reacts, sensor, crop=(0.0, 0.0, 1.0, 1.0), most=MOST, check=lambda: None):
+def choose(ev, reacts, sensor, crop=(0.0, 0.0, 1.0, 1.0), most=MOST):
     """Up to most ellipses that supply ev, the exposure each block needs, as (ellipses, signs), one row each. reacts
-    says how strongly each block reacts. check is called now and then, and may raise to stop."""
+    says how strongly each block reacts."""
     ny, nx = ev.shape
     x, y = sensor.blocks(nx, ny, crop)
     ev = np.clip(ev, -1.3, 1.3)
@@ -114,7 +114,6 @@ def choose(ev, reacts, sensor, crop=(0.0, 0.0, 1.0, 1.0), most=MOST, check=lambd
         for size in (0.05, 0.1, 0.2):
             blurred = imaging.blur(rest, size * nx)
             for s in (1, -1):
-                check()
                 at = np.unravel_index(np.argmax(s * blurred), blurred.shape)
                 new = [x[at], y[at], np.log(size * 1.2), np.log(size * 1.2), 0, np.log(size * 1.5),
                        np.clip(abs(blurred[at]) / weight.mean() * 1.5 / STRENGTH, 0.05, 0.9)]

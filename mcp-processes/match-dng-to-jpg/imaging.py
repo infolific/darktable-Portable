@@ -1,7 +1,7 @@
 """Image maths for the DNG-to-JPG matcher: colour conversion, alignment, scoring."""
 import io
 import numpy as np
-from PIL import Image, ImageCms, ImageDraw, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -205,11 +205,11 @@ def difference(a, b):
     e = np.sqrt((d ** 2).sum(-1))
     return dict(average=round(float(e.mean()), 2), worst_5_percent=round(float(np.percentile(e, 95)), 2),
                 brightness=round(float(d[..., 0].mean()), 2), green_red=round(float(d[..., 1].mean()), 2),
-                blue_yellow=round(float(d[..., 2].mean()), 2)), e
+                blue_yellow=round(float(d[..., 2].mean()), 2))
 
 
 def zones(a, b):
-    """Difference by JPG brightness, for the agent to reason about."""
+    """Difference in the JPG's shadows, midtones and highlights."""
     nx = 96
     ny = max(2, round(nx * b.shape[0] / b.shape[1]))
     la, lb = grid_lab(a, nx, ny), grid_lab(b, nx, ny)
@@ -218,10 +218,9 @@ def zones(a, b):
         m = (lb[..., 0] > lo) & (lb[..., 0] <= hi)
         if m.mean() < 0.01:
             continue
-        d = (la - lb)[m].mean(0)
+        d = (la - lb)[..., 0][m].mean()
         ca, cb = np.hypot(la[..., 1], la[..., 2])[m].mean(), np.hypot(lb[..., 1], lb[..., 2])[m].mean()
-        out[name] = dict(share_percent=round(float(m.mean() * 100)), brightness=round(float(d[0]), 1),
-                         green_red=round(float(d[1]), 1), blue_yellow=round(float(d[2]), 1),
+        out[name] = dict(share_percent=round(float(m.mean() * 100)), brightness=round(float(d), 1),
                          colorfulness=round(float(ca - cb), 1))
     return out
 
@@ -272,23 +271,3 @@ def edges(rgb):
 def grain(rgb):
     """Noise level: the typical pixel-to-pixel difference, ignoring edges."""
     return float(np.median(next(_bands(rgb, 1))))
-
-
-def comparison(jpg, dng, width=560):
-    """One JPEG for the agent: target, current DNG, and a difference map."""
-    h = round(width * jpg.shape[0] / jpg.shape[1])
-    if h > width * 1.4:
-        width = round(width * 0.7)
-        h = round(width * jpg.shape[0] / jpg.shape[1])
-    a, b = (Image.fromarray((np.clip(x, 0, 1) * 255).astype(np.uint8)).resize((width, h), Image.LANCZOS) for x in (jpg, dng))
-    _, e = difference(dng, jpg)
-    m = np.clip(e / 20, 0, 1)
-    heat = Image.fromarray((np.stack([m, m * 0.45, 0.15 * (1 - m)], -1) * 255).astype(np.uint8)).resize((width, h), Image.BILINEAR)
-    sheet = Image.new("RGB", (width * 3 + 16, h + 18), "white")
-    d = ImageDraw.Draw(sheet)
-    for i, (t, im) in enumerate((("TARGET JPG", a), ("DNG NOW", b), ("DIFFERENCE (bright = worse)", heat))):
-        sheet.paste(im, (i * (width + 8), 18))
-        d.text((i * (width + 8) + 4, 3), t, fill="black")
-    buf = io.BytesIO()
-    sheet.save(buf, "JPEG", quality=82)
-    return buf.getvalue()

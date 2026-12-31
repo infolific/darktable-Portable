@@ -1,4 +1,4 @@
-"""Runs the launching script without the AI, with a real darktable-mcp. Usage: check_without_ai.py <darktable-mcp> <photos>"""
+"""Runs the launching script with a real darktable-mcp. Usage: check_script.py <darktable-mcp> <photos>"""
 import csv, glob, io, os, subprocess, sys, tempfile
 H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H)
 sys.path[:0] = [os.path.dirname(H), os.path.join(os.path.dirname(H), "..", "common")]
@@ -6,7 +6,7 @@ import darktable, imaging, mkdng
 import numpy as np
 from PIL import Image
 exe, src = sys.argv[1:3]
-T = tempfile.mkdtemp(prefix="no ai \u00e9 "); F = os.path.join(T, "photos"); W = os.path.join(T, "work"); os.makedirs(F)
+T = tempfile.mkdtemp(prefix="script \u00e9 "); F = os.path.join(T, "photos"); W = os.path.join(T, "work"); os.makedirs(F)
 def pair(n, dng, jpg, size=(800, 600)):
     mkdng.make(os.path.join(src, dng), os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng"), size=size)
     Image.open(os.path.join(src, jpg)).convert("RGB").resize(size).save(os.path.join(F, f"PXL_{n}.RAW-01.COVER.jpg"))
@@ -15,7 +15,7 @@ j = os.path.join(F, "PXL_3.RAW-01.COVER.jpg"); im = Image.open(j).convert("RGB")
 im.paste(im.crop((0, 400, 800, 600)).point(lambda x: min(255, int(x * 1.3))), (0, 400)); im.save(j, quality=95)
 def run(*more):
     r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(H, "..", "match-dng-to-jpg.py"), "--working-folder-path", W, "--photo-folder-path", F,
-                        "--darktable-mcp-file-path", exe, "--use-ai", "FALSE", *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+                        "--darktable-mcp-file-path", exe, *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     print(r.stdout, r.stderr, sep="\n"); return r
 xmps = lambda: sorted(os.path.basename(x)[4] for x in glob.glob(os.path.join(glob.escape(F), "*.xmp")))
 r = run(); assert r.returncode == 0 and "Will be edited: 4" in r.stdout and not xmps() and not os.path.exists(W)
@@ -37,7 +37,7 @@ log = open(os.path.join(W, "log.txt"), encoding="utf-8").read(); print(log)
 assert "Large renders use" in log or "so the CPU does everything" in log      # with a graphics card, or without one
 slow = [n for n in "123" if f"PXL_{n}.RAW-02.ORIGINAL.dng: fitted on the DNG itself" in log]
 assert slow == ["2", "3"], slow   # 1 is big enough for a small copy
-assert float(rows["1"]["Difference, final"]) < float(rows["1"]["Difference before"]) and rows["1"]["Changes by the AI"] == "0"
+assert float(rows["1"]["Difference, final"]) < float(rows["1"]["Difference before"])
 assert rows["1"]["Edit name"].startswith("Match Edits 20") and "framing" in rows["2"]["Check this one"]
 r = run("--preview", "FALSE", "--maximum-photos", "1"); assert r.returncode == 0 and len(read()) == 4 and read()[3]["Photo"][4] == "2", read()
 r = run(); assert "left alone: 2" in r.stdout and "Will be edited: 2" in r.stdout
@@ -58,4 +58,4 @@ last = read()[-1]; assert last["Look"] == "bright, vivid, crisp" and rows["3"]["
 assert abs(float(last["Difference, final"]) - float(rows["3"]["Difference, final"])) < 0.3, last     # the numbers tell the match without the looks
 assert xmp(3).count('multi_name="JPG match lighten"') == 1   # the old edit's masks are gone
 assert not os.listdir(os.path.join(W, "tmp"))
-print("WITHOUT AI PASS")
+print("SCRIPT PASS")

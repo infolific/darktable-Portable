@@ -47,19 +47,19 @@ def test_every_look_has_an_option_right_after_maximum_photos():
 
 @pytest.mark.parametrize("given, chosen", [([], []), (["--light", "AS THE JPG", "--color", "", "--detail", "as the JPG"], []),
                                            (["--detail", "Soft", "--color", "warm", "--light", "Open Shadows"], ["open shadows", "warm", "soft"])])
-def test_chosen_looks_reach_the_server(given, chosen, monkeypatch):
-    args = launcher.make_parser().parse_args(["--use-ai", "FALSE", *given])
+def test_chosen_looks_reach_the_editor(given, chosen, monkeypatch):
+    args = launcher.make_parser().parse_args(given)
     assert launcher.chosen_looks(args) == chosen
-    command = launcher.server_command({"--darktable-mcp-file-path": "d", "--photo-folder-path": "p"}, "w", args)
+    command = launcher.editor_command({"--darktable-mcp-file-path": "d", "--photo-folder-path": "p"}, "w", args)
     monkeypatch.setitem(sys.modules, "match-dng-to-jpg", launcher)     # pytest has another module of this name
-    server = importlib.import_module("server")
-    assert launcher.chosen_looks(server.make_parser().parse_args(command[command.index("--working-folder-path=w"):])) == chosen
+    editor = importlib.import_module("editor")
+    assert launcher.chosen_looks(editor.make_parser().parse_args(command[command.index("--working-folder-path=w"):])) == chosen
 
 
 def test_match_itself_never_uses_the_sliders_of_a_look():
-    """So a person can set them back in darktable for the plain match, and the AI can't change them."""
+    """So a person can set them back in darktable for the plain match."""
     own = {k for k in matcher.P if k.startswith("look_")}
-    assert own and not own & {*matcher.EVERY, *matcher.ADJUSTABLE}
+    assert own and not own & {*matcher.EVERY}
     assert {k for name in ("bright", "open shadows", "moody") for k in looks.STEPS[name]} == own
 
 
