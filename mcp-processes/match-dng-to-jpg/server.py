@@ -31,6 +31,8 @@ launcher = importlib.import_module("match-dng-to-jpg")   # an import statement c
 APP_NAME = launcher.APP_NAME
 
 WAIT = 140          # KoboldCpp gives up on a tool after 180 seconds
+CORES = os.cpu_count() or 1
+WORKERS = min(8, CORES)     # small renders made at the same time. Each darktable needs about 0.15 GB of memory
 
 
 # the report's columns
@@ -46,14 +48,17 @@ NAME, NOTE = "Edit name", "Note"
 COLUMNS = (RUN, PHOTO, FOLDER, TAKEN, RESULT, CHECK, LIGHTEN, DARKEN, BEFORE, AUTOMATIC, FINAL, WORST, CHANGES, BRIGHTNESS, SHADOWS,
            MIDTONES, HIGHLIGHTS, GREEN_RED, BLUE_YELLOW, COLORFUL, FRAMING, SHARPNESS, ISO, EXPOSURE, DENOISE, MASKED, LOOK, NAME, NOTE)
 ACCEPTABLE = 5       # an average difference above this is worth a look
+SAME = 0.5           # up to this average difference, two renders are the same picture
 SAME_SCENE = 0.5     # a framing similarity below this probably means two different pictures
 
 
 class App:
-    def __init__(self, exe, data, workers, folder, model="AI", look=(), **choices):
-        """look holds the names of the looks to add to every match. choices are Selection's: recursive, redo, start, end, limit
-        and replace."""
+    def __init__(self, exe, data, workers, folder, model="AI", look=(), gpu=False, **choices):
+        """workers is how many small renders are made at the same time. look holds the names of the looks to add to every match.
+        gpu says whether to use the graphics card for the large renders. choices are Selection's: recursive, redo, start, end,
+        limit and replace."""
         self.model, self.look = model, list(look)
+        self.gpu, self.gpu_tested = gpu, False
         self.folder, self.choices = folder, choices
         self.exe, self.data, self.workers = exe, data, workers
         os.makedirs(data, exist_ok=True)
@@ -65,7 +70,7 @@ class App:
         self.dtlog = open(os.path.join(data, "darktable.log"), "wb")
         self.logfile = open(os.path.join(data, "log.txt"), "a", encoding="utf-8")
         self.ledger = sidecar.Ledger(os.path.join(data, "edited-by-this-tool.json"))
-        self.servers, self.queue, self.pos = [], [], -1
+        self.large, self.small, self.queue, self.pos = [], [], [], -1
         self.allowed = {}
         self.jobs = {}
         self.pool = cf.ThreadPoolExecutor(1)
@@ -78,14 +83,56 @@ class App:
         self.logfile.flush()
 
     def get_servers(self):
-        if any(s.p.poll() is not None for s in self.servers):
-            for s in self.servers:
-                s.close()
-            self.servers = []
-        if not self.servers:
-            for i in range(self.workers):
-                self.servers.append(darktable.Server(self.exe, os.path.join(self.temp, f"w{time.time_ns()}"), self.dtlog))
-        return self.servers
+        """(one darktable for large renders, several for small ones), started when they aren't running. The two kinds take
+        turns, so each can have the whole computer."""
+        if any(s.p.poll() is not None for s in self.large + self.small):
+            self.stop_servers()
+        if not self.large:
+            folder = tempfile.mkdtemp(prefix="servers-", dir=self.temp)
+            if self.gpu:
+                self.large = [self.gpu_server(folder)]
+            with cf.ThreadPoolExecutor(self.workers) as ex:
+                self.small = list(ex.map(lambda i: darktable.Server(self.exe, os.path.join(folder, str(i)), self.dtlog,
+                                                                    threads=max(1, CORES // self.workers)), range(self.workers)))
+            if not self.large:
+                self.large = [darktable.Server(self.exe, os.path.join(folder, "large"), self.dtlog)]
+        return self.large, self.small
+
+    def gpu_server(self, folder):
+        """A darktable that uses the graphics card, or the CPU when it can't."""
+        kept = os.path.join(self.data, "graphics-card")
+        if not os.path.isdir(kept):
+            note("Preparing the graphics card. This takes a minute or two, the first time only.")
+        with open(os.path.join(self.data, "darktable-gpu.log"), "wb") as log:
+            server = darktable.Server(self.exe, os.path.join(folder, "gpu"), log, gpu=kept)
+        self.gpu = bool(server.gpu_name)
+        text = f"Large renders use {server.gpu_name}." if self.gpu else "darktable found no graphics card it can use, so the CPU does everything."
+        self.log(text)
+        note(text)
+        return server
+
+    def stop_servers(self):
+        for s in self.large + self.small:
+            s.close()
+        self.large, self.small = [], []
+
+    def without_gpu(self, why):
+        """Go on with the CPU alone for the rest of this run."""
+        text = f"Going on without the graphics card: {why}"
+        self.log(text)
+        note(text)
+        self.gpu = False
+        self.stop_servers()
+
+    def test_gpu(self, m):
+        """Whether the graphics card gives the same picture as the CPU, with every module Match uses."""
+        path = m.copies.small if m.copies.times > 1 else m.copies.dng
+        stack = m.stack({k: matcher.within(k, v + matcher.P[k][3]) for k, v in m.values.items()})
+        card, cpu = (darktable.Photo(servers, path, matcher.ALLOWED).render(stack, 1000) for servers in (self.large, self.small[:1]))
+        off = imaging.difference(card, cpu)[0]
+        self.log(f"graphics card and CPU differ by {off['average']} on average, {off['worst_5_percent']} in the worst 5%")
+        self.gpu_tested = off["average"] <= SAME
+        return self.gpu_tested
 
     def writer(self):
         """A darktable that writes sidecars, for darktable.write_edit."""
@@ -187,12 +234,28 @@ class App:
             j = self.jobs[i] = {"cancel": False, "status": "waiting"}
             dng, jpg = self.queue[i]
 
-            def work():
-                t = time.time()
-                j["copies"] = copies.Copies(self.get_servers(), dng, tempfile.mkdtemp(prefix="photo-", dir=self.temp), matcher.ALLOWED,
+            def match():
+                """The finished match, or None when the graphics card had to be given up."""
+                j["copies"] = copies.Copies(*self.get_servers(), dng, tempfile.mkdtemp(prefix="photo-", dir=self.temp), matcher.ALLOWED,
                                             self.writer, self.log)
                 m = matcher.Match(j["copies"], imaging.load_jpg(jpg), lambda: j["cancel"] or self.stopping, lambda s: j.update(status=s))
+                if self.gpu and not self.gpu_tested and not self.test_gpu(m):
+                    return self.without_gpu("it doesn't give the same picture as the CPU")
                 m.run()
+                return m
+
+            def work():
+                t = time.time()
+                try:
+                    m = match()
+                except darktable.DarktableError as e:
+                    if not self.gpu or self.stopping:
+                        raise
+                    m = self.without_gpu(str(e))
+                if m is None:
+                    if "copies" in j:
+                        j["copies"].close()
+                    m = match()
                 self.log(f"matched {dng}: difference {m.score_before['average']} -> {m.score['average']}, fine sharpness {m.sharpness}% of the JPG, "
                          f"{sum(len(e) for _, _, e, _ in m.layers)} masked areas, in {time.time() - t:.0f}s")
                 return m
@@ -302,6 +365,13 @@ class App:
             return {"result": f"Not saved: the sidecar changed while this was running ({why}).", "next_step": "Call next_photo."}
         try:
             name, defaults = write_sidecar(self, dng, m)
+        except NotTheSame as e:
+            if not self.gpu:
+                self.note_result("Failed", m, f"not saved: {e}")
+                raise
+            self.without_gpu(str(e))
+            self.jobs.pop(self.pos)["copies"].close()
+            return {"result": "Not saved yet: it is matched again on the CPU.", "next_step": "Call next_photo."}
         except Exception as e:
             self.note_result("Failed", m, f"not saved: {e}")
             raise
@@ -326,10 +396,10 @@ class App:
 
     def close(self):
         self.stopping = True
-        for s in self.servers:
+        for s in self.large + self.small:
             s.p.kill()
         self.pool.shutdown(wait=True, cancel_futures=True)
-        for s in self.servers:
+        for s in self.large + self.small:
             s.p.wait()
         self.dtlog.close()
         for _ in range(10):
@@ -337,6 +407,10 @@ class App:
             if not os.path.exists(self.temp):
                 break
             time.sleep(0.3)
+
+
+class NotTheSame(RuntimeError):
+    """The saved edit doesn't look like the match when it is read back."""
 
 
 def write_sidecar(app, dng, m):
@@ -361,7 +435,7 @@ def write_sidecar(app, dng, m):
         shutil.rmtree(folder, ignore_errors=True)
     try:
         sidecar.write_atomic(p, sidecar.merge(original or fresh, fresh, name))
-        # prove that darktable reads the saved sidecar back as the same picture
+        # prove that darktable reads the saved sidecar back as the same picture, always on the CPU
         size = max(image.shape[:2])
         check = darktable.Server(app.exe, os.path.join(app.temp, f"check{time.time_ns()}"), app.dtlog)
         try:
@@ -370,8 +444,8 @@ def write_sidecar(app, dng, m):
             got = imaging.arr(imaging.Image.open(imaging.io.BytesIO(png)).convert("RGB"))
         finally:
             check.close()
-        if got.shape != image.shape or imaging.difference(got, image)[0]["average"] > 0.5:
-            raise RuntimeError("the saved edit didn't look the same when darktable read it back")
+        if got.shape != image.shape or imaging.difference(got, image)[0]["average"] > SAME:
+            raise NotTheSame("the saved edit didn't look the same when darktable read it back")
     except BaseException:
         if original:
             sidecar.write_atomic(p, original)
@@ -431,6 +505,8 @@ def make_parser():
     parser.add_argument("--model-name", metavar="NAME", default="AI", help="names the edits")
     parser.add_argument("--use-ai", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="TRUE: answer an MCP client. FALSE: match and save every photo without one")
+    parser.add_argument("--use-gpu", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="FALSE: leave the graphics card alone. It is never used with --use-ai TRUE")
     return parser
 
 
@@ -466,6 +542,9 @@ def run_without_ai(app):
             app.mark("skipped", f"error: {e}")
             say(f"{where}: not saved, {e}")
             continue
+        if not app.queue_done(app.pos):     # to be matched again
+            say(f"{where}: {result}")
+            continue
         weak = "  <- check this one" if m.score["average"] > ACCEPTABLE else ""
         say(f"{where}: {result}, difference {m.score_before['average']} -> {m.score['average']}{weak}")
     say(f"Saved {len(app.result['saved'])}, skipped or failed {len(app.result['skipped'])}.")
@@ -482,8 +561,9 @@ def main():
     args = parser.parse_args()
     paths = checked_paths(parser, args, {"--working-folder-path": "folder", "--darktable-mcp-file-path": "file",
                                          "--photo-folder-path": "folder"})
-    app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), 1,
+    app = App(paths["--darktable-mcp-file-path"], setup_working_folder(paths["--working-folder-path"]), WORKERS,
               paths["--photo-folder-path"], args.model_name, launcher.chosen_looks(args),
+              gpu=args.use_ai is False and args.use_gpu is not False,
               recursive=args.include_subfolders, redo=args.redo_matched, start=args.start_date, end=args.end_date,
               limit=args.maximum_photos or 0, replace=args.replace_existing_edits)
     try:

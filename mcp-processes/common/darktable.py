@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -17,8 +18,16 @@ class DarktableError(RuntimeError):
     pass
 
 
+# darktable leaves AMD's driver for Windows off unless asked: it caused trouble in the past
+GPU_DRIVERS = ("clplatform_amdacceleratedparallelprocessing",)
+
+
 class Server:
-    def __init__(self, exe, temp, log, write_xmp=None):
+    """A darktable-mcp of our own. threads limits the CPU cores it uses. gpu is a folder that is kept between runs: with one,
+    it renders on the graphics card and keeps the code it has to compile for the card there. gpu_name is then the card in
+    use, blank when darktable found none it can use and works on the CPU."""
+
+    def __init__(self, exe, temp, log, write_xmp=None, threads=0, gpu=""):
         self.lock = threading.Lock()
         self.n = 0
         os.makedirs(temp, exist_ok=True)
@@ -29,15 +38,23 @@ class Server:
                    XDG_DATA_HOME=dirs["home"], TMP=dirs["tmp"], TEMP=dirs["tmp"], GSETTINGS_BACKEND="memory")
         for k in ("PYTHONHOME", "PYTHONPATH"):
             env.pop(k, None)
-        # OpenCL is off because the language model fills the graphics card.
-        cmd = [exe, "--core", "--configdir", dirs["config"], "--cachedir", dirs["cache"], "--tmpdir", dirs["tmp"],
-               "--library", ":memory:", "--disable-opencl",
+        cmd = [exe, "--core", "--configdir", dirs["config"], "--cachedir", gpu or dirs["cache"], "--tmpdir", dirs["tmp"],
+               "--library", ":memory:",
                "--conf", "write_sidecar_files=" + (write_xmp or "never"),
                "--conf", "plugins/darkroom/workflow=scene-referred (AgX)"]
+        if threads:
+            cmd += ["-t", str(threads)]
+        if gpu:
+            os.makedirs(gpu, exist_ok=True)
+            cmd += ["-d", "opencl", "--conf", "opencl=TRUE"] + [x for d in GPU_DRIVERS for x in ("--conf", d + "=TRUE")]
+            before = os.path.getsize(log.name)
+        else:
+            cmd.append("--disable-opencl")
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                     "clientInfo": {"name": "darktable-mcp-process", "version": "1"}})
+        self.gpu_name = gpu_name(log.name, before) if gpu else ""
 
     def request(self, method, params):
         with self.lock:
@@ -84,6 +101,18 @@ class Server:
             self.p.wait(5)
         except (OSError, subprocess.TimeoutExpired):
             self.p.kill()
+
+
+def gpu_name(log, start=0):
+    """The graphics card darktable says it uses in its -d opencl output, in the file log from start on. Blank when it says
+    that it uses none."""
+    with open(log, "rb") as f:
+        f.seek(start)
+        text = f.read().decode("utf-8", "replace")
+    if re.search("FINALLY.* NOT ", text):
+        return ""
+    found = re.search(r"\[opencl_init\]\s+\d+\s+'(.+)'", text)
+    return found.group(1) if found else "a graphics card"
 
 
 class Photo:

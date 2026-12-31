@@ -78,6 +78,11 @@ BLOCKS = 48         # the shorter side of the grid that colors are compared on
 AREA_OFF = 1.5   # a ninth of the picture this much lighter or darker (L, 0 to 100) than in the JPG is worth a mask
 
 
+def within(slider, value):
+    """value, kept in the slider's range."""
+    return float(np.clip(value, *P[slider][4:6]))
+
+
 class Cancelled(Exception):
     pass
 
@@ -189,11 +194,6 @@ class Match:
     def previews(self, settings):
         """Quick renders at several settings, for what doesn't need the whole DNG."""
         return self.quick.render_many([self.stack(v) for v in settings], FIT_SIZE)
-
-    @staticmethod
-    def within(slider, value):
-        """value, kept in the slider's range."""
-        return float(np.clip(value, *P[slider][4:6]))
 
     def _check(self):
         if self.cancelled():

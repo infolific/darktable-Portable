@@ -58,6 +58,9 @@ OPTIONS (--help lists them too)
   --light, --color, --detail   looks to add to every match (see LOOKS)
   --use-ai                     TRUE (the default): the AI checks each match
                                FALSE: save each match as measured
+  --use-gpu                    TRUE (the default): without the AI, darktable uses
+                               the graphics card for large renders (see SPEED)
+                               FALSE: the CPU does everything
   --start-koboldcpp            with the AI, FALSE: only check the paths and write the
                                settings files
   --koboldcpp-file-path        needed to use the AI: koboldcpp.exe
@@ -102,6 +105,17 @@ WITHOUT THE AI
 - The exit code is 1 when a photo failed, so a scheduled task can tell. The
   permission window counts as No when nobody answers it.
 
+SPEED
+- Small renders run side by side on the CPU, up to eight at a time.
+- Without the AI, large renders run on the graphics card. With the AI they stay on
+  the CPU, because the model needs the card's memory.
+- The first run prepares the graphics card, which takes a minute or two. So does the
+  first run after a driver update.
+- darktable leaves AMD cards off by default, because their driver has caused
+  problems. Match turns them on, but first compares a picture from the card with one
+  from the CPU, and checks every saved edit on the CPU. If they differ, or the
+  driver fails, it does the rest of the run on the CPU. log.txt says so.
+
 WHAT IT WRITES
 - Beside each DNG: PXL_....dng.xmp, darktable's normal sidecar. Nothing else in
   the photo folder changes. Data from other programs in an existing sidecar is kept.
@@ -113,7 +127,10 @@ WHAT IT WRITES
     xmp-backups\                   every sidecar as it was before being replaced
     Match DNG to JPG report.csv    every photo Match worked on, for Excel. Each run
                                    adds its lines at the end (see THE REPORT)
-    log.txt, darktable.log         logs
+    log.txt, darktable.log,        logs
+    darktable-gpu.log
+    graphics-card\                 what darktable prepared for the graphics card. It
+                                   can be deleted, and the next run makes it again
     tmp\                           darktable's temporary files, deleted at the end
 darktable's library exists in memory only.
 
@@ -177,4 +194,6 @@ IF SOMETHING GOES WRONG
   other programs that use the graphics card.
 - Vision problems: use the BF16 mmproj file for --vision-model-file-path.
 - Photos fail: look at the end of log.txt in the working folder.
-- Matching is slow: log.txt says when a photo couldn't be fitted on a small copy.
+- Matching is slow: log.txt says when a photo couldn't be fitted on a small copy,
+  and whether the graphics card is used.
+- The graphics card causes trouble: add --use-gpu FALSE.

@@ -20,7 +20,6 @@ ALL = {*looks.STEPS, *looks.MIREDS, "vivid"}
 
 class Matched:
     """A match whose colors get stronger with vibrance, by half as much as the slider says."""
-    within = staticmethod(matcher.Match.within)
 
     def __init__(self, color=0.1, **values):
         self.color = color

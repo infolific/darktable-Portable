@@ -42,7 +42,7 @@ from launch import checked_paths, python_for  # noqa: E402
 
 APP_ID = "match-dng-to-jpg"
 APP_NAME = "Match DNG to JPG"
-APP_VERSION = "1.5.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
+APP_VERSION = "1.6.0"         # major.minor.patch: see "Branding and versions" in app-templates' shared/RULES.md
 APP_UPDATED = "2026-12-30"    # the date of this version
 APP_PAGE_URL = ""             # the app's page on infolific.com (blank: not listed)
 
@@ -173,6 +173,11 @@ def make_parser() -> ArgumentParser:
                         help="TRUE: the AI looks at each match before saving it, and can adjust it\n"
                              "FALSE: save each match as measured, without KoboldCpp or a model. Photos whose framing "
                              "doesn't fit their JPG are skipped")
+    parser.add_argument("--use-gpu", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
+                        help="only without the AI, which needs the graphics card for itself\n"
+                             "TRUE: darktable uses the graphics card for large renders, once it has shown that it gives "
+                             "the same picture as the CPU\n"
+                             "FALSE: the CPU does everything")
     parser.add_argument("--start-koboldcpp", type=yes_no, choices=("TRUE", "FALSE"), default="TRUE",
                         help="with the AI, FALSE: only check the paths and write mcp.json and agent-session.json to "
                              "the working folder")
@@ -209,7 +214,7 @@ def server_command(paths: dict, folder: str, args) -> list:
                "--replace-existing-edits": "TRUE" if args.replace_existing_edits else "FALSE", "--start-date": args.start_date,
                "--end-date": args.end_date, "--maximum-photos": args.maximum_photos, "--light": args.light,
                "--color": args.color, "--detail": args.detail, "--model-name": model_name,
-               "--use-ai": "TRUE" if ai(args) else "FALSE"}
+               "--use-ai": "TRUE" if ai(args) else "FALSE", "--use-gpu": "FALSE" if args.use_gpu is False else "TRUE"}
     # -I ignores PYTHONUTF8 and PYTHONIOENCODING, so without KoboldCpp in between, pass this script's encoding on
     utf8 = "1" if ai(args) or (sys.stdout.encoding or "").lower().replace("-", "") == "utf8" else "0"
     return ([python_for(("numpy", "PIL")), "-I", "-X", f"utf8={utf8}", os.path.join(HERE, "server.py")]

@@ -2,6 +2,7 @@
 import numpy as np
 
 import imaging
+import matcher
 
 # What a look adds to the matched sliders. The look_ ones are left alone by the match, so setting them back in darktable
 # gives the plain match again. AgX's brightness bends the finished curve, so black and white stay where they are.
@@ -22,7 +23,7 @@ def apply(match, names):
     v = dict(match.values)
     for name in names:
         for k, step in STEPS.get(name, {}).items():
-            v[k] = match.within(k, v[k] + step)
+            v[k] = matcher.within(k, v[k] + step)
         if name in MIREDS:
             v["illuminant_x"], v["illuminant_y"] = warmer(v["illuminant_x"], v["illuminant_y"], MIREDS[name])
     if "vivid" in names:

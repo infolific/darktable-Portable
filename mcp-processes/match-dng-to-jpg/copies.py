@@ -9,17 +9,17 @@ import small_dng
 
 
 class Copies:
-    """photo is the DNG itself, open in servers; quick is a small copy, or the DNG when it can't be copied small. writer()
-    starts a server that writes sidecars, and log(text) notes what couldn't be done."""
+    """photo is the DNG itself, open in the servers in large; quick is a small copy, open in those in small, or the DNG when
+    it can't be copied small. writer() starts a server that writes sidecars, and log(text) notes what couldn't be done."""
 
-    def __init__(self, servers, dng, folder, allowed, writer, log):
-        self.servers, self.dng, self.folder, self.allowed, self.writer, self.log = servers, dng, folder, allowed, writer, log
+    def __init__(self, large, small, dng, folder, allowed, writer, log):
+        self.dng, self.folder, self.allowed, self.writer, self.log = dng, folder, allowed, writer, log
         os.makedirs(folder, exist_ok=True)
-        self.photo = self.quick = darktable.Photo(servers, dng, allowed)
+        self.photo = self.quick = darktable.Photo(large, dng, allowed)
         self.small, self.times = os.path.join(folder, "small.dng"), 1
         try:
             self.times = small_dng.make(dng, self.small)
-            self.quick = darktable.Photo(servers, self.small, allowed)
+            self.quick = darktable.Photo(small, self.small, allowed)
         except (small_dng.NotSupported, darktable.DarktableError, OSError) as e:
             self.times = 1
             log(f"{dng}: fitted on the DNG itself, which is slower: {e}")
@@ -43,7 +43,7 @@ class Copies:
 
     def _masked(self, path, stack, layers, like):
         darktable.write_edit(self.writer(), path, stack, self.allowed, layers)
-        return darktable.Photo(self.servers, path, self.allowed, like)
+        return darktable.Photo(like.servers, path, self.allowed, like)
 
     def close(self):
         """Delete the copies."""

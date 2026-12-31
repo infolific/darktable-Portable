@@ -33,6 +33,7 @@ assert rows["3"]["Exposure set"] and rows["3"]["Midtones brightness"], rows["3"]
 xmp = lambda n: open(os.path.join(F, f"PXL_{n}.RAW-02.ORIGINAL.dng.xmp"), encoding="utf-8").read()
 assert "JPG match lighten" in xmp(3) and 'mask_type="32"' in xmp(3)
 log = open(os.path.join(W, "log.txt"), encoding="utf-8").read(); print(log)
+assert "Large renders use" in log or "so the CPU does everything" in log      # with a graphics card, or without one
 slow = [n for n in "123" if f"PXL_{n}.RAW-02.ORIGINAL.dng: fitted on the DNG itself" in log]
 assert slow == ["2", "3"], slow   # 1 is big enough for a small copy
 assert float(rows["1"]["Difference, final"]) < float(rows["1"]["Difference before"]) and rows["1"]["Changes by the AI"] == "0"
