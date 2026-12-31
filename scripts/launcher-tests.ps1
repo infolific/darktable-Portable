@@ -98,6 +98,20 @@ Check "exact name wins over base name"           (Opened @($n_jpg)) $n_exact
 Check "all-digit base name is not used"          (Opened @($o_png)) "<no RAW, exit 2>"
 Check "base name alone matches PXL_P.dng"        (Opened @($p_jpg)) $p_raw
 
+# .xmp sidecars open the RAW file they belong to
+$u_raw0 = New-File "photo-1234.raw00.dng"; $u_raw = New-File "photo-1234.raw01.dng"   # raw00 is another shot
+$u_xmp = New-File "photo-1234.raw01.dng.xmp"; $u_xmp1 = New-File "photo-1234.raw01_01.dng.xmp"
+$u_jpgxmp = New-File "photo-1234.raw01.jpg.xmp"; $u_lost = New-File "photo-1234.raw02.dng.xmp"
+$v_raw = New-File "IMG_V_01.CR3"; $v_other = New-File "IMG_V.CR3"; $v_xmp = New-File "IMG_V_01.CR3.XMP"
+$w_xmp = New-File "IMG_A.xmp"; $x_xmp = New-File "Exports\IMG_C_02.ARW.xmp"
+Check "XMP opens its RAW"                         (Opened @($u_xmp)) $u_raw
+Check "XMP of a numbered version opens the RAW"   (Opened @($u_xmp1)) $u_raw
+Check "XMP of a JPG opens that JPG's RAW"         (Opened @($u_jpgxmp)) $u_raw
+Check "XMP whose RAW is gone opens no other shot" (Opened @($u_lost)) "<no RAW, exit 2>"
+Check "XMP of a photo whose own name ends in _01" (Opened @($v_xmp)) $v_raw
+Check "XMP without the RAW extension in its name" (Opened @($w_xmp)) $a_raw
+Check "XMP of a numbered version, RAW in parent"  (Opened @($x_xmp)) $c_raw
+
 # case-sensitive folder, like a Cryptomator vault: IMG.DNG must not be assumed to find IMG.dng
 $cs = Join-Path $root "CaseSensitive"
 New-Item -ItemType Directory -Force -Path $cs | Out-Null

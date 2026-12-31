@@ -23,9 +23,10 @@ To move or back up darktable Portable, copy the whole folder.
 Adding darktable Portable to "Open with" (optional)
 --------------------------------------------------
 Double-click AddToOpenWith.cmd. Three entries then show up when you right-click a
-photo (RAW, JPG, PNG or TIFF) and choose "Open with":
+photo (RAW, JPG, PNG or TIFF) and choose "Open with". The first one also shows up
+for .xmp sidecar files:
 
-  darktable Portable                 given a JPG, PNG or TIFF, opens the RAW
+  darktable Portable                 given a JPG, PNG, TIFF or XMP, opens the RAW
                                      file with the same name (see Editor-only
                                      mode)
   darktable Portable (this file)     opens exactly the file you picked
@@ -38,7 +39,7 @@ move this folder or the drive gets a different letter. RemoveFromOpenWith.cmd
 takes them out again; run that before deleting this folder.
 
 If you added darktable Portable to "Open with" before all three existed,
-run AddToOpenWith.cmd once more after updating.
+or before it was offered for .xmp files, run AddToOpenWith.cmd once more after updating.
 
 Updating to a new version
 -------------------------
@@ -100,6 +101,10 @@ the first dot, such as 2024.05.01 Shoot 008.png, is only matched exactly.)
 If there is no RAW
 file, darktable doesn't start and a message says which file it was looking for. The list of RAW extensions and an on/off
 switch are in darktablePortable.ini.
+
+An .xmp sidecar file opens the RAW file it belongs to: IMG_0001.CR3.xmp opens
+IMG_0001.CR3, and so does IMG_0001_01.CR3.xmp, one of darktable's numbered
+versions of the edit. An .xmp that names its RAW file never opens another one.
 
 To open the JPG or PNG itself, run darktablePortable-ThisFile.exe instead. It
 never looks for another file.

@@ -19,7 +19,8 @@
  * photo manager), the launcher looks for a RAW file with the same name, first
  * in the same folder and then in the parent folder, and opens that instead.
  * If there is none, darktable is not started. The RAW extensions come from
- * RawExtensions in darktablePortable.ini.
+ * RawExtensions in darktablePortable.ini. An .xmp sidecar opens the RAW file it
+ * belongs to in the same way.
  *
  * The same source also builds two more programs for "Open with":
  *   darktablePortable-ThisFile.exe     (OPEN_THIS_FILE defined) opens exactly
@@ -183,6 +184,7 @@ static HANDLE instance_mutex(BOOL *already_running)
 #endif
 
 #define JPG_EXTS L".JPG .JPEG"
+#define PREVIEW_EXTS L".JPG .JPEG .PNG .TIF .TIFF"
 #define DEFAULT_RAW_EXTS L".ARW .CR2 .CR3 .NEF .ORF .RAF .DNG .SRW .RW2"
 
 static BOOL is_file(const wchar_t *path)
@@ -341,6 +343,30 @@ static BOOL search_subfolders(const wchar_t *dir, const names_t *names, const wc
 }
 #endif
 
+#ifndef OPEN_MATCHING_JPG
+/* Takes the version number out of a sidecar's photo name: "IMG_1_01.DNG" (from
+ * IMG_1_01.DNG.xmp, darktable's second version of the edit) becomes
+ * "IMG_1.DNG". Returns FALSE when there is none. */
+static BOOL drop_version(wchar_t *name)
+{
+  wchar_t *ext = PathFindExtensionW(name);
+  if(ext - name < 4 || ext[-3] != L'_' || !wcschr(L"0123456789", ext[-2]) || !wcschr(L"0123456789", ext[-1]))
+    return FALSE;
+  memmove(ext - 3, ext, (wcslen(ext) + 1) * sizeof(wchar_t));
+  return TRUE;
+}
+
+/* The RAW file a sidecar names, in dir. The name as it stands comes first: the
+ * photo itself may be called IMG_01.DNG. */
+static BOOL find_sidecar_raw(const wchar_t *dir, const wchar_t *name, wchar_t *out)
+{
+  if(find_name_in_dir(dir, name, out)) return TRUE;
+  wchar_t original[MAX_PATH];
+  wcscpy(original, name);
+  return drop_version(original) && find_name_in_dir(dir, original, out);
+}
+#endif
+
 typedef enum
 {
   MATCH_NOT_NEEDED, /* not an existing file, or already of the wanted type: pass it on */
@@ -370,6 +396,23 @@ static match_result_t find_match(const wchar_t *input, const wchar_t *exts, wcha
   PathRemoveExtensionW(stem);
   wcscpy(dir, full);
   PathRemoveFileSpecW(dir);
+
+#ifndef OPEN_MATCHING_JPG
+  if(!_wcsicmp(ext, L".xmp"))
+  {
+    const wchar_t *photo_ext = PathFindExtensionW(stem);
+    /* "IMG_1.DNG.xmp" names its RAW file, so only that one will do: the looser
+     * rules below could open another shot */
+    if(ext_rank(exts, photo_ext) >= 0)
+    {
+      if(find_sidecar_raw(dir, stem, out)) return MATCH_FOUND;
+      return !PathIsRootW(dir) && PathRemoveFileSpecW(dir) && find_sidecar_raw(dir, stem, out) ? MATCH_FOUND
+                                                                                                : MATCH_MISSING;
+    }
+    /* "IMG_1.jpg.xmp": go on as if IMG_1.jpg had been selected */
+    if(ext_rank(PREVIEW_EXTS, photo_ext) >= 0) PathRemoveExtensionW(stem);
+  }
+#endif
 
   /* "IMG_1.DNG.png": a preview named after the whole RAW file name */
   if(ext_rank(exts, PathFindExtensionW(stem)) >= 0 && find_name_in_dir(dir, stem, out))

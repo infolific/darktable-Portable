@@ -8,7 +8,7 @@
   any file type: it only appears as a choice under "Open with".
 
     darktable Portable                 darktablePortable.exe: opens the matching
-                                       RAW file when given a JPG, PNG or TIFF
+                                       RAW file when given a JPG, PNG, TIFF or XMP
     darktable Portable (this file)     darktablePortable-ThisFile.exe: opens
                                        exactly the file you picked
     darktable Portable (matching JPG)  darktablePortable-MatchingJPG.exe: opens
@@ -48,6 +48,8 @@ if (Test-Path $ini) {
 $exts = @($rawExts -split '[\s,;]+' | Where-Object { $_ } | ForEach-Object { if ($_.StartsWith('.')) { $_ } else { ".$_" } }) +
         @(".jpg", ".jpeg", ".png", ".tif", ".tiff") |
   ForEach-Object { $_.ToLower() } | Select-Object -Unique
+# .xmp sidecars only go to the launcher that finds their RAW file
+function Get-AppExts($app) { if ($app.Exe -eq "darktablePortable.exe") { $exts + ".xmp" } else { $exts } }
 
 Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
 [DllImport("shell32.dll")]
@@ -57,7 +59,7 @@ function Refresh-Explorer { [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr
 
 if ($Remove) {
   foreach ($app in $apps) {
-    foreach ($ext in $exts) {
+    foreach ($ext in (Get-AppExts $app)) {
       $k = "$classes\$ext\OpenWithList\$($app.Exe)"
       if (Test-Path $k) { Remove-Item -Recurse -Force $k }
     }
@@ -88,10 +90,10 @@ foreach ($app in $apps) {
   Set-ItemProperty -Path "$appKey\DefaultIcon" -Name "(default)" -Value "`"$exe`",0"
   Set-ItemProperty -Path "$appKey\shell\open\command" -Name "(default)" -Value "`"$exe`" `"%1`""
   New-Item -Force -Path "$appKey\SupportedTypes" | Out-Null
-  foreach ($ext in $exts) { Set-ItemProperty -Path "$appKey\SupportedTypes" -Name $ext -Value "" }
+  foreach ($ext in (Get-AppExts $app)) { Set-ItemProperty -Path "$appKey\SupportedTypes" -Name $ext -Value "" }
 
   # Offer it under "Open with" for each type, without touching the default app.
-  foreach ($ext in $exts) {
+  foreach ($ext in (Get-AppExts $app)) {
     New-Item -Force -Path "$classes\$ext\OpenWithList\$($app.Exe)" | Out-Null
   }
 }
@@ -99,6 +101,7 @@ Refresh-Explorer
 
 Write-Host "darktable Portable is now in the Open with list for:"
 Write-Host ("  " + ($exts -join " "))
+Write-Host "  .xmp (darktable Portable only, to open the RAW file it belongs to)"
 Write-Host ""
 Write-Host "Right-click a photo, choose Open with, and pick:"
 Write-Host "  darktable Portable                 to open the matching RAW file"

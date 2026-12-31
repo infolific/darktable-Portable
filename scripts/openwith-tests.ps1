@@ -34,6 +34,9 @@ foreach ($name in $entries.Keys) {
     Check "${name}: listed under Open with for $ext" (Test-Path "HKCU:\Software\Classes\$ext\OpenWithList\$name")
   }
 }
+$xmpKey = "HKCU:\Software\Classes\.xmp\OpenWithList"
+Check "only darktablePortable.exe is listed for .xmp" ((Test-Path "$xmpKey\darktablePortable.exe") -and
+  -not (Test-Path "$xmpKey\darktablePortable-ThisFile.exe") -and -not (Test-Path "$xmpKey\darktablePortable-MatchingJPG.exe"))
 $defaultAfter = (Get-ItemProperty "HKCU:\Software\Classes\.jpg" -ErrorAction SilentlyContinue).'(default)'
 Check "default app for .jpg unchanged" ($defaultBefore -eq $defaultAfter)
 
@@ -45,6 +48,7 @@ foreach ($name in $entries.Keys) {
     Check "${name}: removed from Open with for $ext" (-not (Test-Path "HKCU:\Software\Classes\$ext\OpenWithList\$name"))
   }
 }
+Check "removed from Open with for .xmp" (-not (Test-Path "$xmpKey\darktablePortable.exe"))
 
 Remove-Item -Recurse -Force (Split-Path -Parent $pkg)
 if ($failures) { Write-Host "$failures check(s) failed"; exit 1 }
